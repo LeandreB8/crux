@@ -1,0 +1,13 @@
+# Binaire du compilateur et objets C
+crux
+build/
+*.o
+*.out
+
+# Fichiers C temporaires générés par crux
+*.crx.c
+
+# Éditeurs / OS
+.DS_Store
+*.swp
+.vscode/*.vsix

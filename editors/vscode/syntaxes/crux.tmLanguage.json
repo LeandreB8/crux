@@ -1,0 +1,176 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Crux",
+  "scopeName": "source.crux",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#visibility" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#constants" },
+    { "include": "#numbers" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.crux",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.crux",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.crux",
+          "match": "\\\\."
+        },
+        {
+          "name": "meta.interpolation.crux",
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.interpolation.begin.crux" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.interpolation.end.crux" }
+          },
+          "patterns": [
+            { "include": "$self" }
+          ]
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.crux",
+      "match": "'(\\\\.|[^'\\\\])'"
+    },
+    "visibility": {
+      "patterns": [
+        {
+          "name": "storage.modifier.visibility.public.crux",
+          "match": "(?<=^\\s*)\\+(?=(var|const|op)\\b)"
+        },
+        {
+          "name": "storage.modifier.visibility.private.crux",
+          "match": "(?<=^\\s*)-(?=(var|const|op)\\b)"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "storage.type.binding.var.crux",
+          "match": "\\bvar\\b"
+        },
+        {
+          "name": "storage.type.binding.const.crux",
+          "match": "\\bconst\\b"
+        },
+        {
+          "name": "storage.type.function.op.crux",
+          "match": "\\bop\\b"
+        },
+        {
+          "name": "storage.type.structure.crux",
+          "match": "\\b(type|mixin|enum|extend)\\b"
+        },
+        {
+          "name": "keyword.other.memory.crux",
+          "match": "\\bmem\\b"
+        },
+        {
+          "name": "keyword.other.import.crux",
+          "match": "\\b(import|use|extern)\\b"
+        },
+        {
+          "name": "keyword.control.crux",
+          "match": "\\b(if|else|for|in|switch|case|default|break|continue|return|catch)\\b"
+        },
+        {
+          "name": "variable.language.self.crux",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.crux",
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|char|void)\\b"
+        },
+        {
+          "name": "support.type.builtin.crux",
+          "match": "\\b(String|List|Map|Set)\\b"
+        },
+        {
+          "name": "entity.name.type.crux",
+          "match": "\\b[A-Z][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.crux",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.none.crux",
+          "match": "\\bnone\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.crux",
+          "match": "\\b[0-9]+\\.[0-9]+\\b"
+        },
+        {
+          "name": "constant.numeric.hex.crux",
+          "match": "\\b0x[0-9a-fA-F]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.crux",
+          "match": "\\b[0-9]+\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.crux",
+          "match": "\\bprint(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.crux",
+          "match": "\\b[a-z_][a-zA-Z0-9_]*(?=\\s*\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.type-modifier.crux",
+          "match": "[?!](?=[*A-Za-z])"
+        },
+        {
+          "name": "keyword.operator.range.crux",
+          "match": "\\.\\."
+        },
+        {
+          "name": "keyword.operator.crux",
+          "match": "(==|!=|<=|>=|\\+=|-=|\\*=|/=|&&|\\|\\||[+\\-*/%=<>!&|])"
+        }
+      ]
+    }
+  }
+}

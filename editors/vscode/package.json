@@ -1,0 +1,35 @@
+{
+  "name": "crux-lang",
+  "displayName": "Crux Language",
+  "description": "Coloration syntaxique configurable pour le langage Crux (.crx)",
+  "version": "0.1.0",
+  "publisher": "crux-lang",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "crux",
+        "aliases": [
+          "Crux",
+          "crux"
+        ],
+        "extensions": [
+          ".crx"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "crux",
+        "scopeName": "source.crux",
+        "path": "./syntaxes/crux.tmLanguage.json"
+      }
+    ]
+  }
+}

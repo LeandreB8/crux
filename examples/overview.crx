@@ -1,0 +1,83 @@
+// Aperçu complet de la syntaxe Crux (cible v0.1 -> v0.4)
+
+import utils
+
+enum State { Idle, Running, Dead }
+
+mixin Damageable {
+    -var i32 hp
+
+    +op i32 get_hp() {
+        return self.hp
+    }
+
+    +op void hit(i32 dmg) {
+        self.hp -= dmg
+    }
+}
+
+type Entity {
+    +const String name
+}
+
+type Player : Entity {
+    use Damageable
+    -var i32 score = 0
+
+    Player(String name, i32 hp) {
+        self.name = name
+        self.hp = hp
+    }
+
+    +op String to_s() {
+        return "{self.name} ({self.hp} HP)"
+    }
+}
+
+extend i32 {
+    +op bool is_even() {
+        return self % 2 == 0
+    }
+}
+
+op !String load_config(String path) {
+    var String data = fs.read(path) catch err {
+        return err
+    }
+    return data
+}
+
+op i32 main(List<String> args) {
+    const i32 MAX_HP = 100
+    var Player p = Player("Alex", MAX_HP)
+    var *Player ptr = &p
+
+    for (i32 i in 0..5) {
+        ptr.hit(10)
+    }
+
+    if (p.get_hp() > 0) {
+        print("{p}\n")
+    }
+    else {
+        print("KO\n")
+    }
+
+    switch (State.Running) {
+        case State.Idle { print("attente\n") }
+        case State.Running { print("en cours\n") }
+        default { print("mort\n") }
+    }
+
+    var ?i32 maybe = none
+    var i32 val = maybe else 42
+    var f64 ratio = f64(val) / 2.0
+    print("ratio = {ratio}\n")
+
+    mem {
+        var List<i32> tmp = List<i32>()
+        tmp.push(val)
+    }
+
+    return 0
+}

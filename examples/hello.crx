@@ -1,0 +1,20 @@
+// Premier programme Crux (objectif de la Phase 1 - v0.1)
+
+op i32 add(i32 a, i32 b) {
+    return a + b
+}
+
+op i32 main(List<String> args) {
+    const i32 x = 40
+    var i32 y = 2
+    var i32 res = add(x, y)
+
+    if (res == 42) {
+        print("Bonjour depuis Crux ! Resultat = {res}\n")
+    }
+    else {
+        print("Inattendu\n")
+    }
+
+    return 0
+}
