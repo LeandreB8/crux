@@ -458,6 +458,18 @@ static void emit_sema_c_type(Codegen *cg, const SemaType *type) {
         emit_sema_suffix(cg, type->inner);
         return;
     }
+    if (type->kind == STYPE_DICT) {
+        fputs("CrxDict_", cg->out);
+        emit_sema_suffix(cg, type->inner);
+        fputs("_", cg->out);
+        emit_sema_suffix(cg, type->value_type);
+        return;
+    }
+    if (type->kind == STYPE_SET) {
+        fputs("CrxSet_", cg->out);
+        emit_sema_suffix(cg, type->inner);
+        return;
+    }
     switch (type->kind) {
         case STYPE_VOID:   fputs("void", cg->out); break;
         case STYPE_BOOL:   fputs("bool", cg->out); break;
@@ -520,6 +532,21 @@ static void emit_c_type(Codegen *cg, const TypeExpr *type) {
         if (slice_eq_cstr(gname.start, gname.length, "Queue")) {
             fputs("CrxQueue_", cg->out);
             emit_type_suffix(cg, type->as.generic.type_args[0]);
+            return;
+        }
+        if (slice_eq_cstr(gname.start, gname.length, "Set")) {
+            fputs("CrxSet_", cg->out);
+            emit_type_suffix(cg, type->as.generic.type_args[0]);
+            return;
+        }
+    }
+    if (type->kind == TYPE_GENERIC && type->as.generic.arg_count == 2) {
+        Token gname = type->as.generic.name;
+        if (slice_eq_cstr(gname.start, gname.length, "Dict")) {
+            fputs("CrxDict_", cg->out);
+            emit_type_suffix(cg, type->as.generic.type_args[0]);
+            fputs("_", cg->out);
+            emit_type_suffix(cg, type->as.generic.type_args[1]);
             return;
         }
     }
@@ -703,6 +730,21 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
     fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
     fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline uint64_t crx_hash_u64(uint64_t x) {\n", out);
+    fputs("    x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);\n", out);
+    fputs("    x = (x ^ (x >> 27)) * UINT64_C(0x94d049bb133111eb);\n", out);
+    fputs("    return x ^ (x >> 31);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline uint64_t crx_hash_str(CrxString s) {\n", out);
+    fputs("    uint64_t h = UINT64_C(14695981039346656037);\n", out);
+    fputs("    for (uint64_t i = 0; i < s.len; i++) {\n", out);
+    fputs("        h ^= (uint8_t)s.data[i];\n", out);
+    fputs("        h *= UINT64_C(1099511628211);\n", out);
+    fputs("    }\n", out);
+    fputs("    return h;\n", out);
     fputs("}\n\n", out);
 }
 
@@ -1124,6 +1166,47 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     fputs(")", cg->out);
                     break;
                 }
+                // Appels natifs sur Dict<K, V>
+                if (st != NULL && st->kind == STYPE_DICT) {
+                    fputs("crx_dict_", cg->out);
+                    emit_sema_suffix(cg, st->inner);
+                    fputs("_", cg->out);
+                    emit_sema_suffix(cg, st->value_type);
+                    fprintf(cg->out, "_%.*s(", (int)mname.length, mname.start);
+                    if (ot->kind == STYPE_POINTER) {
+                        emit_expr(cg, obj);
+                    } else {
+                        fputs("&(", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(")", cg->out);
+                    }
+                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                        fputs(", ", cg->out);
+                        const SemaType *pt = (i == 0) ? st->inner : st->value_type;
+                        emit_expr_for_sema_type(cg, expr->as.call.args[i], pt);
+                    }
+                    fputs(")", cg->out);
+                    break;
+                }
+                // Appels natifs sur Set<T>
+                if (st != NULL && st->kind == STYPE_SET) {
+                    fputs("crx_set_", cg->out);
+                    emit_sema_suffix(cg, st->inner);
+                    fprintf(cg->out, "_%.*s(", (int)mname.length, mname.start);
+                    if (ot->kind == STYPE_POINTER) {
+                        emit_expr(cg, obj);
+                    } else {
+                        fputs("&(", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(")", cg->out);
+                    }
+                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                        fputs(", ", cg->out);
+                        emit_expr_for_sema_type(cg, expr->as.call.args[i], st->inner);
+                    }
+                    fputs(")", cg->out);
+                    break;
+                }
                 if (st != NULL && st->kind == STYPE_STRUCT) {
                     const TypeDecl *td = cg_find_type(cg, st->name, st->name_len);
                     const TypeDecl *owner = td;
@@ -1285,7 +1368,8 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 const SemaType *inner_col = (ot->kind == STYPE_POINTER) ? ot->inner : ot;
                 if (inner_col != NULL &&
                     (inner_col->kind == STYPE_LIST || inner_col->kind == STYPE_STACK ||
-                     inner_col->kind == STYPE_QUEUE)) {
+                     inner_col->kind == STYPE_QUEUE || inner_col->kind == STYPE_DICT ||
+                     inner_col->kind == STYPE_SET)) {
                     fputs("(", cg->out);
                     emit_expr(cg, expr->as.member.object);
                     fputs(ot->kind == STYPE_POINTER ? ")->len" : ").len", cg->out);
@@ -1344,6 +1428,16 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 const char *prefix = (rt->kind == STYPE_LIST) ? "crx_list_"
                                      : (rt->kind == STYPE_STACK ? "crx_stack_" : "crx_queue_");
                 fputs(prefix, cg->out);
+                emit_sema_suffix(cg, rt->inner);
+                fputs("_new()", cg->out);
+            } else if (rt != NULL && rt->kind == STYPE_DICT) {
+                fputs("crx_dict_", cg->out);
+                emit_sema_suffix(cg, rt->inner);
+                fputs("_", cg->out);
+                emit_sema_suffix(cg, rt->value_type);
+                fputs("_new()", cg->out);
+            } else if (rt != NULL && rt->kind == STYPE_SET) {
+                fputs("crx_set_", cg->out);
                 emit_sema_suffix(cg, rt->inner);
                 fputs("_new()", cg->out);
             }
@@ -2139,6 +2233,396 @@ static void emit_collection_decls(Codegen *cg) {
     }
 }
 
+// Spécification d'une instance monomorphisée de `Dict<K, V>` ou `Set<T>`.
+typedef struct {
+    bool is_dict;
+    char ksuf[64];
+    char ktype[64];
+    bool k_is_str;
+    char vsuf[64];
+    char vtype[64];
+} HashColSpec;
+
+// Remplit le suffixe et le type C11 correspondant à un TypeExpr simple (primitif, String, Enum, Type).
+static void fill_simple_type_info(const Codegen *cg, const TypeExpr *t,
+                                  char *suf, size_t suf_sz, char *ctype, size_t ctype_sz, bool *is_str) {
+    if (is_str != NULL) *is_str = false;
+    if (t != NULL && t->kind == TYPE_SIMPLE) {
+        Token nm = t->as.simple.name;
+        if (cg_is_enum_name(cg, nm.start, nm.length)) {
+            snprintf(suf, suf_sz, "Enum_%.*s", (int)nm.length, nm.start);
+            snprintf(ctype, ctype_sz, "CrxEnum_%.*s", (int)nm.length, nm.start);
+            return;
+        }
+        if (cg_find_type(cg, nm.start, nm.length) != NULL) {
+            snprintf(suf, suf_sz, "Type_%.*s", (int)nm.length, nm.start);
+            snprintf(ctype, ctype_sz, "CrxType_%.*s", (int)nm.length, nm.start);
+            return;
+        }
+    }
+    SemaTypeKind k = type_expr_kind(t);
+    snprintf(suf, suf_sz, "%s", opt_suffix(k));
+    switch (k) {
+        case STYPE_BOOL:   snprintf(ctype, ctype_sz, "bool"); break;
+        case STYPE_CHAR:   snprintf(ctype, ctype_sz, "char"); break;
+        case STYPE_I8:     snprintf(ctype, ctype_sz, "int8_t"); break;
+        case STYPE_I16:    snprintf(ctype, ctype_sz, "int16_t"); break;
+        case STYPE_I32:    snprintf(ctype, ctype_sz, "int32_t"); break;
+        case STYPE_I64:    snprintf(ctype, ctype_sz, "int64_t"); break;
+        case STYPE_U8:     snprintf(ctype, ctype_sz, "uint8_t"); break;
+        case STYPE_U16:    snprintf(ctype, ctype_sz, "uint16_t"); break;
+        case STYPE_U32:    snprintf(ctype, ctype_sz, "uint32_t"); break;
+        case STYPE_U64:    snprintf(ctype, ctype_sz, "uint64_t"); break;
+        case STYPE_F32:    snprintf(ctype, ctype_sz, "float"); break;
+        case STYPE_F64:    snprintf(ctype, ctype_sz, "double"); break;
+        case STYPE_STRING:
+            snprintf(ctype, ctype_sz, "CrxString");
+            if (is_str != NULL) *is_str = true;
+            break;
+        default: snprintf(ctype, ctype_sz, "int32_t"); break;
+    }
+}
+
+// Ajoute une instance Dict/Set dans le tableau `specs` si elle n'y est pas déjà.
+static void register_hash_type(const Codegen *cg, const TypeExpr *t,
+                               HashColSpec *specs, size_t *count, size_t max_specs) {
+    if (t == NULL) return;
+    if (t->kind == TYPE_POINTER || t->kind == TYPE_OPTIONAL || t->kind == TYPE_FALLIBLE) {
+        register_hash_type(cg, t->as.modifier.inner, specs, count, max_specs);
+        return;
+    }
+    if (t->kind != TYPE_GENERIC) return;
+    for (size_t i = 0; i < t->as.generic.arg_count; i++) {
+        register_hash_type(cg, t->as.generic.type_args[i], specs, count, max_specs);
+    }
+    Token g = t->as.generic.name;
+    HashColSpec sp;
+    memset(&sp, 0, sizeof(sp));
+    if (slice_eq_cstr(g.start, g.length, "Dict") && t->as.generic.arg_count == 2) {
+        sp.is_dict = true;
+        fill_simple_type_info(cg, t->as.generic.type_args[0], sp.ksuf, sizeof(sp.ksuf),
+                              sp.ktype, sizeof(sp.ktype), &sp.k_is_str);
+        fill_simple_type_info(cg, t->as.generic.type_args[1], sp.vsuf, sizeof(sp.vsuf),
+                              sp.vtype, sizeof(sp.vtype), NULL);
+    } else if (slice_eq_cstr(g.start, g.length, "Set") && t->as.generic.arg_count == 1) {
+        sp.is_dict = false;
+        fill_simple_type_info(cg, t->as.generic.type_args[0], sp.ksuf, sizeof(sp.ksuf),
+                              sp.ktype, sizeof(sp.ktype), &sp.k_is_str);
+    } else {
+        return;
+    }
+    for (size_t i = 0; i < *count; i++) {
+        if (specs[i].is_dict == sp.is_dict && strcmp(specs[i].ksuf, sp.ksuf) == 0 &&
+            (!sp.is_dict || strcmp(specs[i].vsuf, sp.vsuf) == 0)) {
+            return;
+        }
+    }
+    if (*count < max_specs) {
+        specs[(*count)++] = sp;
+    }
+}
+
+static void collect_hash_in_stmt(const Codegen *cg, const Stmt *stmt,
+                                 HashColSpec *specs, size_t *count, size_t max_specs);
+
+static void collect_hash_in_expr(const Codegen *cg, const Expr *e,
+                                 HashColSpec *specs, size_t *count, size_t max_specs) {
+    if (e == NULL) return;
+    switch (e->kind) {
+        case EXPR_GENERIC_NEW:
+            register_hash_type(cg, e->as.generic_new.type, specs, count, max_specs);
+            break;
+        case EXPR_UNARY:
+            collect_hash_in_expr(cg, e->as.unary.operand, specs, count, max_specs);
+            break;
+        case EXPR_BINARY:
+            collect_hash_in_expr(cg, e->as.binary.left, specs, count, max_specs);
+            collect_hash_in_expr(cg, e->as.binary.right, specs, count, max_specs);
+            break;
+        case EXPR_CALL:
+            collect_hash_in_expr(cg, e->as.call.callee, specs, count, max_specs);
+            for (size_t i = 0; i < e->as.call.arg_count; i++) {
+                collect_hash_in_expr(cg, e->as.call.args[i], specs, count, max_specs);
+            }
+            break;
+        case EXPR_MEMBER:
+            collect_hash_in_expr(cg, e->as.member.object, specs, count, max_specs);
+            break;
+        case EXPR_INDEX:
+            collect_hash_in_expr(cg, e->as.index_expr.target, specs, count, max_specs);
+            collect_hash_in_expr(cg, e->as.index_expr.index, specs, count, max_specs);
+            break;
+        case EXPR_OR_ELSE:
+            collect_hash_in_expr(cg, e->as.or_else.optional_expr, specs, count, max_specs);
+            collect_hash_in_expr(cg, e->as.or_else.fallback_expr, specs, count, max_specs);
+            break;
+        case EXPR_CATCH:
+            collect_hash_in_expr(cg, e->as.catch_expr.fallible_expr, specs, count, max_specs);
+            collect_hash_in_stmt(cg, e->as.catch_expr.handler, specs, count, max_specs);
+            break;
+        case EXPR_INTERP:
+            for (size_t i = 0; i < e->as.interp.part_count; i++) {
+                collect_hash_in_expr(cg, e->as.interp.parts[i], specs, count, max_specs);
+            }
+            break;
+        default: break;
+    }
+}
+
+static void collect_hash_in_stmt(const Codegen *cg, const Stmt *stmt,
+                                 HashColSpec *specs, size_t *count, size_t max_specs) {
+    if (stmt == NULL) return;
+    switch (stmt->kind) {
+        case STMT_BLOCK:
+            for (size_t i = 0; i < stmt->as.block.count; i++) {
+                collect_hash_in_stmt(cg, stmt->as.block.stmts[i], specs, count, max_specs);
+            }
+            break;
+        case STMT_MEM:
+            collect_hash_in_stmt(cg, stmt->as.mem_stmt.body, specs, count, max_specs);
+            break;
+        case STMT_VAR_DECL:
+            register_hash_type(cg, stmt->as.var_decl.type, specs, count, max_specs);
+            collect_hash_in_expr(cg, stmt->as.var_decl.init, specs, count, max_specs);
+            break;
+        case STMT_ASSIGN:
+            collect_hash_in_expr(cg, stmt->as.assign.target, specs, count, max_specs);
+            collect_hash_in_expr(cg, stmt->as.assign.value, specs, count, max_specs);
+            break;
+        case STMT_IF:
+            collect_hash_in_expr(cg, stmt->as.if_stmt.condition, specs, count, max_specs);
+            collect_hash_in_stmt(cg, stmt->as.if_stmt.then_branch, specs, count, max_specs);
+            collect_hash_in_stmt(cg, stmt->as.if_stmt.else_branch, specs, count, max_specs);
+            break;
+        case STMT_SWITCH:
+            for (size_t i = 0; i < stmt->as.switch_stmt.case_count; i++) {
+                collect_hash_in_stmt(cg, stmt->as.switch_stmt.cases[i].body, specs, count, max_specs);
+            }
+            collect_hash_in_stmt(cg, stmt->as.switch_stmt.default_body, specs, count, max_specs);
+            break;
+        case STMT_FOR_RANGE:
+            collect_hash_in_stmt(cg, stmt->as.for_range.body, specs, count, max_specs);
+            break;
+        case STMT_FOR_IN:
+            collect_hash_in_expr(cg, stmt->as.for_in.iterable, specs, count, max_specs);
+            collect_hash_in_stmt(cg, stmt->as.for_in.body, specs, count, max_specs);
+            break;
+        case STMT_FOR_COND:
+            collect_hash_in_stmt(cg, stmt->as.for_cond.body, specs, count, max_specs);
+            break;
+        case STMT_FOR_INF:
+            collect_hash_in_stmt(cg, stmt->as.for_inf.body, specs, count, max_specs);
+            break;
+        case STMT_RETURN:
+            collect_hash_in_expr(cg, stmt->as.return_stmt.value, specs, count, max_specs);
+            break;
+        case STMT_EXPR:
+            collect_hash_in_expr(cg, stmt->as.expr_stmt.expr, specs, count, max_specs);
+            break;
+        default: break;
+    }
+}
+
+// Émet une table de hachage `CrxDict_<KS>_<VS>` (open addressing FNV-1a/splitmix64).
+static void emit_one_dict(FILE *out, const HashColSpec *sp) {
+    char id[140];
+    snprintf(id, sizeof(id), "%s_%s", sp->ksuf, sp->vsuf);
+    const char *hash_expr = sp->k_is_str ? "crx_hash_str(k)" : "crx_hash_u64((uint64_t)(k))";
+    const char *eq_expr = sp->k_is_str ? "crx_str_eq(d->keys[idx], k)" : "(d->keys[idx] == k)";
+
+    fprintf(out, "typedef struct { uint8_t *states; %s *keys; %s *vals; uint64_t len; uint64_t cap; } CrxDict_%s;\n",
+            sp->ktype, sp->vtype, id);
+    fprintf(out, "static inline CrxDict_%s crx_dict_%s_new(void) { CrxDict_%s d = { NULL, NULL, NULL, 0, 0 }; return d; }\n",
+            id, id, id);
+    fprintf(out,
+            "static inline void crx_dict_%s_set(CrxDict_%s *d, %s k, %s v) {\n"
+            "    if (d->cap == 0 || (d->len + 1) * 10 >= d->cap * 7) {\n"
+            "        uint64_t ncap = (d->cap == 0) ? 16 : d->cap * 2;\n"
+            "        uint8_t *ns = (uint8_t *)crx_arena_alloc(_crx_active_arena, (size_t)ncap);\n"
+            "        memset(ns, 0, (size_t)ncap);\n"
+            "        %s *nk = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
+            "        %s *nv = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
+            "        for (uint64_t i = 0; i < d->cap; i++) {\n"
+            "            if (d->states[i] == 1) {\n"
+            "                %s ok = d->keys[i];\n"
+            "                uint64_t h = %s;\n"
+            "                uint64_t slot = h & (ncap - 1);\n"
+            "                while (ns[slot] == 1) slot = (slot + 1) & (ncap - 1);\n"
+            "                ns[slot] = 1; nk[slot] = ok; nv[slot] = d->vals[i];\n"
+            "            }\n"
+            "        }\n"
+            "        d->states = ns; d->keys = nk; d->vals = nv; d->cap = ncap;\n"
+            "    }\n"
+            "    uint64_t idx = (%s) & (d->cap - 1);\n"
+            "    uint64_t first_tomb = d->cap;\n"
+            "    for (;;) {\n"
+            "        if (d->states[idx] == 0) {\n"
+            "            uint64_t dst = (first_tomb < d->cap) ? first_tomb : idx;\n"
+            "            d->states[dst] = 1; d->keys[dst] = k; d->vals[dst] = v; d->len++; return;\n"
+            "        }\n"
+            "        if (d->states[idx] == 2 && first_tomb == d->cap) first_tomb = idx;\n"
+            "        if (d->states[idx] == 1 && %s) { d->vals[idx] = v; return; }\n"
+            "        idx = (idx + 1) & (d->cap - 1);\n"
+            "    }\n"
+            "}\n",
+            id, id, sp->ktype, sp->vtype,
+            sp->ktype, sp->ktype, sp->ktype,
+            sp->vtype, sp->vtype, sp->vtype,
+            sp->ktype,
+            sp->k_is_str ? "crx_hash_str(ok)" : "crx_hash_u64((uint64_t)(ok))",
+            hash_expr, eq_expr);
+    fprintf(out,
+            "static inline CrxOpt_%s crx_dict_%s_get(const CrxDict_%s *d, %s k) {\n"
+            "    if (d->cap == 0) { CrxOpt_%s r = {0}; return r; }\n"
+            "    uint64_t idx = (%s) & (d->cap - 1);\n"
+            "    for (uint64_t step = 0; step < d->cap; step++) {\n"
+            "        if (d->states[idx] == 0) break;\n"
+            "        if (d->states[idx] == 1 && %s) { CrxOpt_%s r = { .has_value = true, .value = d->vals[idx] }; return r; }\n"
+            "        idx = (idx + 1) & (d->cap - 1);\n"
+            "    }\n"
+            "    CrxOpt_%s r = {0}; return r;\n"
+            "}\n",
+            sp->vsuf, id, id, sp->ktype, sp->vsuf, hash_expr, eq_expr, sp->vsuf, sp->vsuf);
+    fprintf(out,
+            "static inline bool crx_dict_%s_has(const CrxDict_%s *d, %s k) {\n"
+            "    return crx_dict_%s_get(d, k).has_value;\n"
+            "}\n",
+            id, id, sp->ktype, id);
+    fprintf(out,
+            "static inline bool crx_dict_%s_remove(CrxDict_%s *d, %s k) {\n"
+            "    if (d->cap == 0) return false;\n"
+            "    uint64_t idx = (%s) & (d->cap - 1);\n"
+            "    for (uint64_t step = 0; step < d->cap; step++) {\n"
+            "        if (d->states[idx] == 0) return false;\n"
+            "        if (d->states[idx] == 1 && %s) { d->states[idx] = 2; d->len--; return true; }\n"
+            "        idx = (idx + 1) & (d->cap - 1);\n"
+            "    }\n"
+            "    return false;\n"
+            "}\n",
+            id, id, sp->ktype, hash_expr, eq_expr);
+    fprintf(out, "static inline void crx_dict_%s_clear(CrxDict_%s *d) { if (d->cap > 0) memset(d->states, 0, (size_t)d->cap); d->len = 0; }\n", id, id);
+    fprintf(out, "static inline bool crx_dict_%s_is_empty(const CrxDict_%s *d) { return d->len == 0; }\n\n", id, id);
+}
+
+// Émet un ensemble `CrxSet_<KS>` (open addressing FNV-1a/splitmix64).
+static void emit_one_set(FILE *out, const HashColSpec *sp) {
+    const char *id = sp->ksuf;
+    const char *hash_expr = sp->k_is_str ? "crx_hash_str(k)" : "crx_hash_u64((uint64_t)(k))";
+    const char *eq_expr = sp->k_is_str ? "crx_str_eq(s->keys[idx], k)" : "(s->keys[idx] == k)";
+
+    fprintf(out, "typedef struct { uint8_t *states; %s *keys; uint64_t len; uint64_t cap; } CrxSet_%s;\n",
+            sp->ktype, id);
+    fprintf(out, "static inline CrxSet_%s crx_set_%s_new(void) { CrxSet_%s s = { NULL, NULL, 0, 0 }; return s; }\n",
+            id, id, id);
+    fprintf(out,
+            "static inline bool crx_set_%s_add(CrxSet_%s *s, %s k) {\n"
+            "    if (s->cap == 0 || (s->len + 1) * 10 >= s->cap * 7) {\n"
+            "        uint64_t ncap = (s->cap == 0) ? 16 : s->cap * 2;\n"
+            "        uint8_t *ns = (uint8_t *)crx_arena_alloc(_crx_active_arena, (size_t)ncap);\n"
+            "        memset(ns, 0, (size_t)ncap);\n"
+            "        %s *nk = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
+            "        for (uint64_t i = 0; i < s->cap; i++) {\n"
+            "            if (s->states[i] == 1) {\n"
+            "                %s ok = s->keys[i];\n"
+            "                uint64_t h = %s;\n"
+            "                uint64_t slot = h & (ncap - 1);\n"
+            "                while (ns[slot] == 1) slot = (slot + 1) & (ncap - 1);\n"
+            "                ns[slot] = 1; nk[slot] = ok;\n"
+            "            }\n"
+            "        }\n"
+            "        s->states = ns; s->keys = nk; s->cap = ncap;\n"
+            "    }\n"
+            "    uint64_t idx = (%s) & (s->cap - 1);\n"
+            "    uint64_t first_tomb = s->cap;\n"
+            "    for (;;) {\n"
+            "        if (s->states[idx] == 0) {\n"
+            "            uint64_t dst = (first_tomb < s->cap) ? first_tomb : idx;\n"
+            "            s->states[dst] = 1; s->keys[dst] = k; s->len++; return true;\n"
+            "        }\n"
+            "        if (s->states[idx] == 2 && first_tomb == s->cap) first_tomb = idx;\n"
+            "        if (s->states[idx] == 1 && %s) return false;\n"
+            "        idx = (idx + 1) & (s->cap - 1);\n"
+            "    }\n"
+            "}\n",
+            id, id, sp->ktype,
+            sp->ktype, sp->ktype, sp->ktype,
+            sp->ktype,
+            sp->k_is_str ? "crx_hash_str(ok)" : "crx_hash_u64((uint64_t)(ok))",
+            hash_expr, eq_expr);
+    fprintf(out,
+            "static inline bool crx_set_%s_has(const CrxSet_%s *s, %s k) {\n"
+            "    if (s->cap == 0) return false;\n"
+            "    uint64_t idx = (%s) & (s->cap - 1);\n"
+            "    for (uint64_t step = 0; step < s->cap; step++) {\n"
+            "        if (s->states[idx] == 0) return false;\n"
+            "        if (s->states[idx] == 1 && %s) return true;\n"
+            "        idx = (idx + 1) & (s->cap - 1);\n"
+            "    }\n"
+            "    return false;\n"
+            "}\n",
+            id, id, sp->ktype, hash_expr, eq_expr);
+    fprintf(out,
+            "static inline bool crx_set_%s_remove(CrxSet_%s *s, %s k) {\n"
+            "    if (s->cap == 0) return false;\n"
+            "    uint64_t idx = (%s) & (s->cap - 1);\n"
+            "    for (uint64_t step = 0; step < s->cap; step++) {\n"
+            "        if (s->states[idx] == 0) return false;\n"
+            "        if (s->states[idx] == 1 && %s) { s->states[idx] = 2; s->len--; return true; }\n"
+            "        idx = (idx + 1) & (s->cap - 1);\n"
+            "    }\n"
+            "    return false;\n"
+            "}\n",
+            id, id, sp->ktype, hash_expr, eq_expr);
+    fprintf(out, "static inline void crx_set_%s_clear(CrxSet_%s *s) { if (s->cap > 0) memset(s->states, 0, (size_t)s->cap); s->len = 0; }\n", id, id);
+    fprintf(out, "static inline bool crx_set_%s_is_empty(const CrxSet_%s *s) { return s->len == 0; }\n\n", id, id);
+}
+
+// Collecte et émet uniquement les `Dict<K, V>` et `Set<T>` utilisés dans le programme.
+static void emit_hash_collection_decls(const Codegen *cg) {
+    HashColSpec specs[64];
+    size_t count = 0;
+    const Program *p = cg->program;
+
+    for (size_t i = 0; i < p->type_count; i++) {
+        const TypeDecl *td = p->types[i];
+        for (size_t f = 0; f < td->field_count; f++) {
+            register_hash_type(cg, td->fields[f].type, specs, &count, 64);
+        }
+        if (td->ctor != NULL) {
+            for (size_t k = 0; k < td->ctor->param_count; k++) {
+                register_hash_type(cg, td->ctor->params[k].type, specs, &count, 64);
+            }
+            collect_hash_in_stmt(cg, td->ctor->body, specs, &count, 64);
+        }
+        for (size_t m = 0; m < td->method_count; m++) {
+            register_hash_type(cg, td->methods[m].op.return_type, specs, &count, 64);
+            for (size_t k = 0; k < td->methods[m].op.param_count; k++) {
+                register_hash_type(cg, td->methods[m].op.params[k].type, specs, &count, 64);
+            }
+            collect_hash_in_stmt(cg, td->methods[m].op.body, specs, &count, 64);
+        }
+    }
+    for (size_t i = 0; i < p->op_count; i++) {
+        const OpDecl *op = p->ops[i];
+        register_hash_type(cg, op->return_type, specs, &count, 64);
+        for (size_t k = 0; k < op->param_count; k++) {
+            register_hash_type(cg, op->params[k].type, specs, &count, 64);
+        }
+        collect_hash_in_stmt(cg, op->body, specs, &count, 64);
+    }
+
+    if (count > 0) {
+        fputs("// Tables de hachage monomorphisées (Dict<K, V> et Set<T>)\n", cg->out);
+        for (size_t i = 0; i < count; i++) {
+            if (specs[i].is_dict) {
+                emit_one_dict(cg->out, &specs[i]);
+            } else {
+                emit_one_set(cg->out, &specs[i]);
+            }
+        }
+    }
+}
+
 // Traduit tout un Program Crux en un fichier source C11 autonome.
 bool codegen_emit_c(const Program *program, FILE *out) {
     Codegen cg;
@@ -2166,6 +2650,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     emit_enum_decls(out, program);
     emit_type_decls(&cg);
     emit_collection_decls(&cg);
+    emit_hash_collection_decls(&cg);
 
     // 1. Prototypes des constructeurs, méthodes et fonctions (hors main)
     for (size_t i = 0; i < program->type_count; i++) {

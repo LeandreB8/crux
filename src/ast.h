@@ -38,6 +38,8 @@ typedef enum {
     STYPE_LIST,         // List<T> (inner pointe vers T)
     STYPE_STACK,        // Stack<T> (inner pointe vers T)
     STYPE_QUEUE,        // Queue<T> (inner pointe vers T)
+    STYPE_DICT,         // Dict<K, V> (inner = K, value_type = V)
+    STYPE_SET,          // Set<T> (inner = T)
     STYPE_ENUM,         // Type énumération nommé (ex: State)
     STYPE_STRUCT        // Type struct/classe nommé (ex: Player)
 } SemaTypeKind;
@@ -46,7 +48,8 @@ typedef enum {
 struct SemaType {
     SemaTypeKind kind;
     SemaType *inner;
-    const char *name;   // Nom du type pour STYPE_ENUM (pointe dans le source)
+    SemaType *value_type; // Second paramètre générique pour Dict<K, V>
+    const char *name;     // Nom du type pour STYPE_ENUM / STYPE_STRUCT (pointe dans le source)
     size_t name_len;
 };
 

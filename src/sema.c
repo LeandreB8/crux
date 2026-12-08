@@ -107,6 +107,27 @@ static SemaType *make_struct_type(Arena *arena, const char *name, size_t len) {
     return t;
 }
 
+// Alloue un SemaType représentant un `Dict<K, V>` dans l'arène.
+static SemaType *make_dict_type(Arena *arena, SemaType *key_type, SemaType *val_type) {
+    SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
+    t->kind = STYPE_DICT;
+    t->inner = key_type;
+    t->value_type = val_type;
+    t->name = NULL;
+    t->name_len = 0;
+    return t;
+}
+
+// Indique si `type` peut servir de clé dans `Dict<K, V>` ou d'élément dans `Set<T>`.
+static bool is_hashable_type(const SemaType *type) {
+    if (type == NULL) {
+        return false;
+    }
+    return type->kind == STYPE_STRING || type->kind == STYPE_BOOL ||
+           type->kind == STYPE_CHAR || type->kind == STYPE_ENUM ||
+           (type->kind >= STYPE_I8 && type->kind <= STYPE_U64);
+}
+
 // Écrit le nom lisible d'un SemaType (y compris récursivement *T, ?T, !T) dans `buf`.
 void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
     if (type == NULL) {
@@ -170,6 +191,19 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
             snprintf(buf, buf_size, "Queue<%s>", inner_buf);
             break;
         }
+        case STYPE_DICT: {
+            char k_buf[64], v_buf[64];
+            sema_type_format(type->inner, k_buf, sizeof(k_buf));
+            sema_type_format(type->value_type, v_buf, sizeof(v_buf));
+            snprintf(buf, buf_size, "Dict<%s, %s>", k_buf, v_buf);
+            break;
+        }
+        case STYPE_SET: {
+            char inner_buf[128];
+            sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
+            snprintf(buf, buf_size, "Set<%s>", inner_buf);
+            break;
+        }
         case STYPE_ENUM:
         case STYPE_STRUCT:
             snprintf(buf, buf_size, "%.*s", (int)type->name_len, type->name);
@@ -207,8 +241,12 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
         return false;
     }
     if (a->kind == STYPE_POINTER || a->kind == STYPE_OPTIONAL || a->kind == STYPE_FALLIBLE ||
-        a->kind == STYPE_LIST || a->kind == STYPE_STACK || a->kind == STYPE_QUEUE) {
+        a->kind == STYPE_LIST || a->kind == STYPE_STACK || a->kind == STYPE_QUEUE ||
+        a->kind == STYPE_SET) {
         return types_equal(a->inner, b->inner);
+    }
+    if (a->kind == STYPE_DICT) {
+        return types_equal(a->inner, b->inner) && types_equal(a->value_type, b->value_type);
     }
     if (a->kind == STYPE_ENUM || a->kind == STYPE_STRUCT) {
         return a->name_len == b->name_len && memcmp(a->name, b->name, a->name_len) == 0;
@@ -596,6 +634,29 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
             SemaTypeKind ck = is_list ? STYPE_LIST : (is_stack ? STYPE_STACK : STYPE_QUEUE);
             return make_wrapped_type(s->arena, ck, inner);
         }
+        if (slice_eq_cstr(gname.start, gname.length, "Dict") && type->as.generic.arg_count == 2) {
+            SemaType *ktype = resolve_type(s, type->as.generic.type_args[0]);
+            SemaType *vtype = resolve_type(s, type->as.generic.type_args[1]);
+            if (!is_error_type(ktype) && !is_hashable_type(ktype)) {
+                sema_error(s, type->line, type->col,
+                           "la clé d'un Dict<K, V> doit être un entier, char, bool, String ou enum");
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+            if (vtype->kind == STYPE_VOID) {
+                sema_error(s, type->line, type->col, "la valeur d'un Dict<K, V> ne peut pas être 'void'");
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+            return make_dict_type(s->arena, ktype, vtype);
+        }
+        if (slice_eq_cstr(gname.start, gname.length, "Set") && type->as.generic.arg_count == 1) {
+            SemaType *ttype = resolve_type(s, type->as.generic.type_args[0]);
+            if (!is_error_type(ttype) && !is_hashable_type(ttype)) {
+                sema_error(s, type->line, type->col,
+                           "l'élément d'un Set<T> doit être un entier, char, bool, String ou enum");
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+            return make_wrapped_type(s->arena, STYPE_SET, ttype);
+        }
         char buf[256];
         snprintf(buf, sizeof(buf), "type générique '%.*s' non supporté ou nombre d'arguments invalide",
                  (int)gname.length, gname.start);
@@ -774,6 +835,102 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             char buf[256];
             snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur cette collection",
                      (int)mname.length, mname.start);
+            sema_error(s, mname.line, mname.col, buf);
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+
+        // Méthodes natives sur Dict<K, V>
+        if (st != NULL && st->kind == STYPE_DICT) {
+            if (slice_eq_cstr(mname.start, mname.length, "set")) {
+                if (expr->as.call.arg_count != 2) {
+                    sema_error(s, expr->line, expr->col, "Dict.set() attend exactement 2 arguments (clé, valeur)");
+                } else {
+                    SemaType *kt = check_expr(s, expr->as.call.args[0]);
+                    SemaType *vt = check_expr(s, expr->as.call.args[1]);
+                    if (!types_compatible(s, st->inner, kt)) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "type de clé incompatible pour Dict.set()");
+                    }
+                    if (!types_compatible(s, st->value_type, vt)) {
+                        sema_error(s, expr->as.call.args[1]->line, expr->as.call.args[1]->col,
+                                   "type de valeur incompatible pour Dict.set()");
+                    }
+                }
+                return make_simple_type(s->arena, STYPE_VOID);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "get")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col, "Dict.get() attend exactement 1 argument (clé)");
+                } else {
+                    SemaType *kt = check_expr(s, expr->as.call.args[0]);
+                    if (!types_compatible(s, st->inner, kt)) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "type de clé incompatible pour Dict.get()");
+                    }
+                }
+                return make_wrapped_type(s->arena, STYPE_OPTIONAL, st->value_type);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "has") ||
+                slice_eq_cstr(mname.start, mname.length, "remove")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col, "Dict.has()/remove() attend exactement 1 argument (clé)");
+                } else {
+                    SemaType *kt = check_expr(s, expr->as.call.args[0]);
+                    if (!types_compatible(s, st->inner, kt)) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "type de clé incompatible pour Dict.has()/remove()");
+                    }
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "clear")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "clear() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_VOID);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "is_empty")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "is_empty() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            char buf[256];
+            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur Dict", (int)mname.length, mname.start);
+            sema_error(s, mname.line, mname.col, buf);
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+
+        // Méthodes natives sur Set<T>
+        if (st != NULL && st->kind == STYPE_SET) {
+            if (slice_eq_cstr(mname.start, mname.length, "add") ||
+                slice_eq_cstr(mname.start, mname.length, "has") ||
+                slice_eq_cstr(mname.start, mname.length, "remove")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col, "Set.add()/has()/remove() attend exactement 1 argument");
+                } else {
+                    SemaType *vt = check_expr(s, expr->as.call.args[0]);
+                    if (!types_compatible(s, st->inner, vt)) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "type d'élément incompatible pour Set");
+                    }
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "clear")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "clear() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_VOID);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "is_empty")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "is_empty() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            char buf[256];
+            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur Set", (int)mname.length, mname.start);
             sema_error(s, mname.line, mname.col, buf);
             return make_simple_type(s->arena, STYPE_ERROR);
         }
@@ -1360,7 +1517,8 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 break;
             }
             const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
-            if (st != NULL && (st->kind == STYPE_LIST || st->kind == STYPE_STACK || st->kind == STYPE_QUEUE)) {
+            if (st != NULL && (st->kind == STYPE_LIST || st->kind == STYPE_STACK ||
+                               st->kind == STYPE_QUEUE || st->kind == STYPE_DICT || st->kind == STYPE_SET)) {
                 if (slice_eq_cstr(mem.start, mem.length, "len")) {
                     result = make_simple_type(s->arena, STYPE_U64);
                     break;

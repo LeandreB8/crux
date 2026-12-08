@@ -31,7 +31,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Héritage simple (`type B : A`)
 - [x] `mixin` + `use` + mixins standards (`Comparable`, `Equatable`)
 - [x] `extend` (sur `type` et sur types primitifs comme `i32`)
-- [ ] Collections natives : `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`
+- [x] Collections natives : `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`
 - [ ] I/O de base (`fs.read`, `fs.write`, entrée clavier)
 
 ## Phase 4 — v0.4 : Multi-fichiers & FFI C

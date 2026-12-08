@@ -1041,4 +1041,63 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette un mauvais type de variable dans for-in"
 
+# 50. Phase 3.6 (Étape 2) : Dict<K, V> et Set<T> end-to-end (hachage, get/?V, remove, doublons)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    mem {
+        var Dict<String, i32> scores = Dict<String, i32>()
+        scores.set("Alice", 10)
+        scores.set("Bob", 25)
+        scores.set("Alice", 42)
+        var i32 a = scores.get("Alice") else -1
+        var i32 missing = scores.get("Zoe") else -1
+        var bool rem_ok = scores.remove("Bob")
+        var bool has_bob = scores.has("Bob")
+
+        var Set<i32> ids = Set<i32>()
+        var bool add1 = ids.add(7)
+        var bool add2 = ids.add(7)
+        var bool add3 = ids.add(9)
+        var bool has7 = ids.has(7)
+        var bool rem7 = ids.remove(7)
+
+        print("a={a}|m={missing}|dlen={scores.len}|rem={rem_ok}|hb={has_bob}|s={add1},{add2},{add3},{has7},{rem7}|slen={ids.len}\n")
+    }
+    return 0
+}
+EOF
+run_dict=$(./crux run "$tmp_file")
+if [[ "$run_dict" != "a=42|m=-1|dlen=1|rem=true|hb=false|s=true,false,true,true,true|slen=1" ]]; then
+    echo "FAIL: sortie inattendue pour Dict/Set : '$run_dict'"
+    exit 1
+fi
+echo "PASS: crux run Dict<String, i32> + Set<i32> -> '$run_dict'"
+
+# 51. Phase 3.6 : Dict<f64, i32> (clé flottante non hashable) doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var Dict<f64, i32> bad = Dict<f64, i32>()
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter Dict<f64, i32>"
+    exit 1
+fi
+echo "PASS: sema rejette Dict<f64, i32> (clé non hashable)"
+
+# 52. Phase 3.6 : mauvais type de clé dans Dict.set() doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var Dict<String, i32> d = Dict<String, i32>()
+    d.set(123, 1)
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter d.set(123, 1) sur Dict<String, i32>"
+    exit 1
+fi
+echo "PASS: sema rejette un mauvais type de clé dans Dict.set()"
+
 echo "=== Tous les tests sont passés ==="
