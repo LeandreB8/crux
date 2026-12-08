@@ -146,9 +146,8 @@ static void print_stmt(const Stmt *stmt, int indent) {
             break;
 
         case STMT_ASSIGN:
-            printf("Assign(");
-            print_token(stmt->as.assign.target);
-            printf(" %s)\n", token_kind_name(stmt->as.assign.op));
+            printf("Assign(%s)\n", token_kind_name(stmt->as.assign.op));
+            print_expr(stmt->as.assign.target, indent + 1);
             print_expr(stmt->as.assign.value, indent + 1);
             break;
 

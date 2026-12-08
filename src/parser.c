@@ -630,22 +630,20 @@ static Stmt *parse_stmt(Parser *p) {
         return parse_block(p);
     }
 
-    // Affectation : ident = expr, ident += expr, etc.
-    if (tok.kind == TOKEN_IDENT && is_assign_op(peek_at(p, 1).kind)) {
-        Token target = advance(p);
+    // Expression ou affectation (`x = expr`, `*ptr = expr`, `x += 1`, etc.)
+    Expr *expr = parse_expr(p);
+    if (is_assign_op(peek(p).kind)) {
         Token op = advance(p);
         Expr *value = parse_expr(p);
         expect_stmt_end(p);
 
-        Stmt *stmt = new_stmt(p, STMT_ASSIGN, target);
-        stmt->as.assign.target = target;
+        Stmt *stmt = new_stmt(p, STMT_ASSIGN, tok);
+        stmt->as.assign.target = expr;
         stmt->as.assign.op = op.kind;
         stmt->as.assign.value = value;
         return stmt;
     }
 
-    // Sinon : instruction d'expression (ex: appel de fonction `print(...)`)
-    Expr *expr = parse_expr(p);
     expect_stmt_end(p);
 
     Stmt *stmt = new_stmt(p, STMT_EXPR, tok);

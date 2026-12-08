@@ -112,4 +112,56 @@ if [[ "$run_loop" != "total=30 half=15" ]]; then
 fi
 echo "PASS: crux run (for 1..6, cast f64, ordre libre des op) -> '$run_loop'"
 
+# 10. Phase 2.1 : Pointeurs explicites (*T, &x, *ptr = val, swap par pointeur)
+cat > "$tmp_file" << 'EOF'
+op void swap(*i32 a, *i32 b) {
+    var i32 tmp = *a
+    *a = *b
+    *b = tmp
+}
+
+op i32 main(List<String> args) {
+    var i32 x = 10
+    var i32 y = 42
+    swap(&x, &y)
+    var *i32 ptr = &x
+    *ptr += 1
+    print("x={x} y={y}\n")
+    return 0
+}
+EOF
+run_ptr=$(./crux run "$tmp_file")
+if [[ "$run_ptr" != "x=43 y=10" ]]; then
+    echo "FAIL: sortie inattendue pour les pointeurs : '$run_ptr'"
+    exit 1
+fi
+echo "PASS: crux run pointeurs (*T, &x, *ptr = val, swap) -> '$run_ptr'"
+
+# 11. Phase 2.1 : doit rejeter &x sur une constante const
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    const i32 c = 5
+    var *i32 p = &c
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter &c sur une const"
+    exit 1
+fi
+echo "PASS: sema rejette &c sur une const"
+
+# 12. Phase 2.1 : doit rejeter un pointeur *T non initialisé (garanti non-nul)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var *i32 p
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un pointeur *T non initialisé"
+    exit 1
+fi
+echo "PASS: sema rejette un pointeur *T non initialisé"
+
 echo "=== Tous les tests sont passés ==="

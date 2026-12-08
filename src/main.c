@@ -131,7 +131,7 @@ static int run_check_command(const char *path) {
 
     bool ok = false;
     if (!had_error) {
-        ok = sema_check_program(path, program);
+        ok = sema_check_program(path, program, &arena);
     }
 
     if (ok) {
@@ -157,7 +157,7 @@ static int run_emit_c_command(const char *path) {
     Program *program = parser_parse_source(path, source, &arena, &had_error);
 
     bool ok = false;
-    if (!had_error && sema_check_program(path, program)) {
+    if (!had_error && sema_check_program(path, program, &arena)) {
         ok = codegen_emit_c(program, stdout);
     }
 
@@ -190,7 +190,7 @@ static int run_build_or_run_command(const char *path, bool run_after) {
     bool had_error = false;
     Program *program = parser_parse_source(path, source, &arena, &had_error);
 
-    if (had_error || !sema_check_program(path, program)) {
+    if (had_error || !sema_check_program(path, program, &arena)) {
         arena_free(&arena);
         free(source);
         return 1;

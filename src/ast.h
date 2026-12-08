@@ -9,28 +9,38 @@
 typedef struct TypeExpr TypeExpr;
 typedef struct Expr Expr;
 typedef struct Stmt Stmt;
+typedef struct SemaType SemaType;
 
-// Type résolu par l'analyseur sémantique (sema.c) et annoté sur chaque Expr.
+// Catégorie d'un type résolu par l'analyseur sémantique (sema.c).
 typedef enum {
-    RTYPE_ERROR = 0,    // Sentinel pour éviter les erreurs en cascade
-    RTYPE_VOID,
-    RTYPE_BOOL,
-    RTYPE_CHAR,
-    RTYPE_I8,
-    RTYPE_I16,
-    RTYPE_I32,
-    RTYPE_I64,
-    RTYPE_U8,
-    RTYPE_U16,
-    RTYPE_U32,
-    RTYPE_U64,
-    RTYPE_F32,
-    RTYPE_F64,
-    RTYPE_STRING,
-    RTYPE_LIST_STRING,  // Utilisé pour `List<String> args` de main en v0.1
-    RTYPE_INT_UNTYPED,  // Littéral entier (ex: 42), s'adapte à tout type entier
-    RTYPE_FLOAT_UNTYPED // Littéral flottant (ex: 3.14), s'adapte à f32 ou f64
-} ResolvedType;
+    STYPE_ERROR = 0,    // Sentinel pour éviter les erreurs en cascade
+    STYPE_VOID,
+    STYPE_BOOL,
+    STYPE_CHAR,
+    STYPE_I8,
+    STYPE_I16,
+    STYPE_I32,
+    STYPE_I64,
+    STYPE_U8,
+    STYPE_U16,
+    STYPE_U32,
+    STYPE_U64,
+    STYPE_F32,
+    STYPE_F64,
+    STYPE_STRING,
+    STYPE_LIST_STRING,  // Utilisé pour `List<String> args` de main
+    STYPE_INT_UNTYPED,  // Littéral entier (ex: 42), s'adapte à tout type entier
+    STYPE_FLOAT_UNTYPED,// Littéral flottant (ex: 3.14), s'adapte à f32 ou f64
+    STYPE_POINTER,      // *T (inner pointe vers T)
+    STYPE_OPTIONAL,     // ?T (inner pointe vers T)
+    STYPE_FALLIBLE      // !T (inner pointe vers T)
+} SemaTypeKind;
+
+// Type résolu récursif (ex: *i32 -> { STYPE_POINTER, inner: STYPE_I32 }).
+struct SemaType {
+    SemaTypeKind kind;
+    SemaType *inner;
+};
 
 // =========================================================================
 // Types syntaxiques (ex: i32, *i32, ?i32, !String, List<String>)
@@ -79,7 +89,7 @@ typedef enum {
 
 struct Expr {
     ExprKind kind;
-    ResolvedType resolved_type; // Rempli par sema.c lors de l'analyse sémantique
+    SemaType *resolved_type; // Rempli par sema.c lors de l'analyse sémantique
     int line;
     int col;
     union {
@@ -134,7 +144,7 @@ struct Stmt {
         } var_decl;
 
         struct {
-            Token target;
+            Expr *target; // Identifiant (x) ou déréférencement (*ptr)
             TokenKind op; // TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ, ...
             Expr *value;
         } assign;

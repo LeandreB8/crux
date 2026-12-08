@@ -10,7 +10,7 @@
 typedef struct {
     const char *name;
     size_t length;
-    ResolvedType type;
+    SemaTypeKind kind;
 } CgVar;
 
 typedef struct CgScope {
@@ -55,8 +55,8 @@ static void cg_pop_scope(Codegen *cg) {
     free(old);
 }
 
-// Enregistre le type d'une variable locale dans la portée courante.
-static void cg_add_var(Codegen *cg, Token name, ResolvedType type) {
+// Enregistre la catégorie de type d'une variable locale dans la portée courante.
+static void cg_add_var(Codegen *cg, Token name, SemaTypeKind kind) {
     CgScope *s = cg->scope;
     if (s->count == s->capacity) {
         s->capacity = (s->capacity == 0) ? 8 : s->capacity * 2;
@@ -64,20 +64,20 @@ static void cg_add_var(Codegen *cg, Token name, ResolvedType type) {
     }
     s->vars[s->count].name = name.start;
     s->vars[s->count].length = name.length;
-    s->vars[s->count].type = type;
+    s->vars[s->count].kind = kind;
     s->count++;
 }
 
-// Recherche le ResolvedType d'une variable locale en remontant les portées.
-static ResolvedType cg_find_var(const Codegen *cg, const char *name, size_t len) {
+// Recherche la catégorie de type d'une variable locale en remontant les portées.
+static SemaTypeKind cg_find_var(const Codegen *cg, const char *name, size_t len) {
     for (CgScope *s = cg->scope; s != NULL; s = s->parent) {
         for (size_t i = 0; i < s->count; i++) {
             if (slice_eq(s->vars[i].name, s->vars[i].length, name, len)) {
-                return s->vars[i].type;
+                return s->vars[i].kind;
             }
         }
     }
-    return RTYPE_ERROR;
+    return STYPE_ERROR;
 }
 
 // =========================================================================
@@ -96,57 +96,72 @@ static void emit_token(Codegen *cg, Token tok) {
     fprintf(cg->out, "%.*s", (int)tok.length, tok.start);
 }
 
-// Convertit un TypeExpr Crux en ResolvedType pour la v0.1.
-static ResolvedType type_expr_to_resolved(const TypeExpr *type) {
-    if (type == NULL || type->kind != TYPE_SIMPLE) {
-        return RTYPE_ERROR;
+// Détermine la catégorie SemaTypeKind d'un TypeExpr pour l'affichage dans print.
+static SemaTypeKind type_expr_kind(const TypeExpr *type) {
+    if (type == NULL) {
+        return STYPE_ERROR;
+    }
+    if (type->kind == TYPE_POINTER) {
+        return STYPE_POINTER;
+    }
+    if (type->kind != TYPE_SIMPLE) {
+        return STYPE_ERROR;
     }
     Token name = type->as.simple.name;
     switch (name.kind) {
-        case TOKEN_VOID: return RTYPE_VOID;
-        case TOKEN_BOOL: return RTYPE_BOOL;
-        case TOKEN_CHAR: return RTYPE_CHAR;
-        case TOKEN_I8:   return RTYPE_I8;
-        case TOKEN_I16:  return RTYPE_I16;
-        case TOKEN_I32:  return RTYPE_I32;
-        case TOKEN_I64:  return RTYPE_I64;
-        case TOKEN_U8:   return RTYPE_U8;
-        case TOKEN_U16:  return RTYPE_U16;
-        case TOKEN_U32:  return RTYPE_U32;
-        case TOKEN_U64:  return RTYPE_U64;
-        case TOKEN_F32:  return RTYPE_F32;
-        case TOKEN_F64:  return RTYPE_F64;
+        case TOKEN_VOID: return STYPE_VOID;
+        case TOKEN_BOOL: return STYPE_BOOL;
+        case TOKEN_CHAR: return STYPE_CHAR;
+        case TOKEN_I8:   return STYPE_I8;
+        case TOKEN_I16:  return STYPE_I16;
+        case TOKEN_I32:  return STYPE_I32;
+        case TOKEN_I64:  return STYPE_I64;
+        case TOKEN_U8:   return STYPE_U8;
+        case TOKEN_U16:  return STYPE_U16;
+        case TOKEN_U32:  return STYPE_U32;
+        case TOKEN_U64:  return STYPE_U64;
+        case TOKEN_F32:  return STYPE_F32;
+        case TOKEN_F64:  return STYPE_F64;
         default:
             if (slice_eq_cstr(name.start, name.length, "String")) {
-                return RTYPE_STRING;
+                return STYPE_STRING;
             }
-            return RTYPE_ERROR;
+            return STYPE_ERROR;
     }
 }
 
-// Renvoie le nom du type C11 correspondant à un TypeExpr Crux.
-static const char *c_type_name(const TypeExpr *type) {
-    ResolvedType rt = type_expr_to_resolved(type);
-    switch (rt) {
-        case RTYPE_VOID:   return "void";
-        case RTYPE_BOOL:   return "bool";
-        case RTYPE_CHAR:   return "char";
-        case RTYPE_I8:     return "int8_t";
-        case RTYPE_I16:    return "int16_t";
-        case RTYPE_I32:    return "int32_t";
-        case RTYPE_I64:    return "int64_t";
-        case RTYPE_U8:     return "uint8_t";
-        case RTYPE_U16:    return "uint16_t";
-        case RTYPE_U32:    return "uint32_t";
-        case RTYPE_U64:    return "uint64_t";
-        case RTYPE_F32:    return "float";
-        case RTYPE_F64:    return "double";
-        case RTYPE_STRING: return "const char *";
-        default:           return "int32_t";
+// Émet le type C11 complet correspondant à un TypeExpr (y compris *T, **T...).
+static void emit_c_type(Codegen *cg, const TypeExpr *type) {
+    if (type == NULL) {
+        fputs("int32_t", cg->out);
+        return;
+    }
+    if (type->kind == TYPE_POINTER) {
+        emit_c_type(cg, type->as.modifier.inner);
+        fputs("*", cg->out);
+        return;
+    }
+
+    switch (type_expr_kind(type)) {
+        case STYPE_VOID:   fputs("void", cg->out); break;
+        case STYPE_BOOL:   fputs("bool", cg->out); break;
+        case STYPE_CHAR:   fputs("char", cg->out); break;
+        case STYPE_I8:     fputs("int8_t", cg->out); break;
+        case STYPE_I16:    fputs("int16_t", cg->out); break;
+        case STYPE_I32:    fputs("int32_t", cg->out); break;
+        case STYPE_I64:    fputs("int64_t", cg->out); break;
+        case STYPE_U8:     fputs("uint8_t", cg->out); break;
+        case STYPE_U16:    fputs("uint16_t", cg->out); break;
+        case STYPE_U32:    fputs("uint32_t", cg->out); break;
+        case STYPE_U64:    fputs("uint64_t", cg->out); break;
+        case STYPE_F32:    fputs("float", cg->out); break;
+        case STYPE_F64:    fputs("double", cg->out); break;
+        case STYPE_STRING: fputs("const char *", cg->out); break;
+        default:           fputs("int32_t", cg->out); break;
     }
 }
 
-// Renvoie l'opérateur C correspondant à un TokenKind binaire ou d'affectation.
+// Renvoie l'opérateur C correspondant à un TokenKind (unaire, binaire ou affectation).
 static const char *c_op_str(TokenKind op) {
     switch (op) {
         case TOKEN_PLUS:      return "+";
@@ -165,6 +180,7 @@ static const char *c_op_str(TokenKind op) {
         case TOKEN_LT_EQ:     return "<=";
         case TOKEN_GT:        return ">";
         case TOKEN_GT_EQ:     return ">=";
+        case TOKEN_AMP:       return "&";
         case TOKEN_AMP_AMP:   return "&&";
         case TOKEN_PIPE_PIPE: return "||";
         case TOKEN_BANG:      return "!";
@@ -177,45 +193,48 @@ static const char *c_op_str(TokenKind op) {
 // =========================================================================
 
 // Émet le `printf(...)` C adapté au type d'une variable interpolée `{var}`.
-static void emit_print_var(Codegen *cg, const char *name, size_t len, ResolvedType type) {
+static void emit_print_var(Codegen *cg, const char *name, size_t len, SemaTypeKind kind) {
     emit_indent(cg);
-    switch (type) {
-        case RTYPE_I8:
+    switch (kind) {
+        case STYPE_I8:
             fprintf(cg->out, "printf(\"%%\" PRId8, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_I16:
+        case STYPE_I16:
             fprintf(cg->out, "printf(\"%%\" PRId16, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_I32:
+        case STYPE_I32:
             fprintf(cg->out, "printf(\"%%\" PRId32, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_I64:
+        case STYPE_I64:
             fprintf(cg->out, "printf(\"%%\" PRId64, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_U8:
+        case STYPE_U8:
             fprintf(cg->out, "printf(\"%%\" PRIu8, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_U16:
+        case STYPE_U16:
             fprintf(cg->out, "printf(\"%%\" PRIu16, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_U32:
+        case STYPE_U32:
             fprintf(cg->out, "printf(\"%%\" PRIu32, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_U64:
+        case STYPE_U64:
             fprintf(cg->out, "printf(\"%%\" PRIu64, %.*s);\n", (int)len, name);
             break;
-        case RTYPE_F32:
-        case RTYPE_F64:
+        case STYPE_F32:
+        case STYPE_F64:
             fprintf(cg->out, "printf(\"%%g\", %.*s);\n", (int)len, name);
             break;
-        case RTYPE_BOOL:
+        case STYPE_BOOL:
             fprintf(cg->out, "fputs((%.*s) ? \"true\" : \"false\", stdout);\n", (int)len, name);
             break;
-        case RTYPE_CHAR:
+        case STYPE_CHAR:
             fprintf(cg->out, "putchar(%.*s);\n", (int)len, name);
             break;
-        case RTYPE_STRING:
+        case STYPE_STRING:
             fprintf(cg->out, "fputs(%.*s, stdout);\n", (int)len, name);
+            break;
+        case STYPE_POINTER:
+            fprintf(cg->out, "printf(\"%%p\", (const void *)%.*s);\n", (int)len, name);
             break;
         default:
             fprintf(cg->out, "fputs(\"<val>\", stdout);\n");
@@ -227,7 +246,6 @@ static void emit_print_var(Codegen *cg, const char *name, size_t len, ResolvedTy
 static void emit_print_call(Codegen *cg, const Expr *call_expr) {
     const Expr *arg = call_expr->as.call.args[0];
 
-    // Cas variable String : print(msg)
     if (arg->kind != EXPR_STRING) {
         emit_indent(cg);
         fputs("fputs(", cg->out);
@@ -238,7 +256,6 @@ static void emit_print_call(Codegen *cg, const Expr *call_expr) {
         return;
     }
 
-    // Cas chaîne littérale avec interpolation possible : "Resultat = {res}\n"
     Token tok = arg->as.literal.token;
     const char *p = tok.start + 1;
     const char *end = tok.start + tok.length - 1;
@@ -250,22 +267,21 @@ static void emit_print_call(Codegen *cg, const Expr *call_expr) {
             continue;
         }
         if (*p == '{') {
-            // Émet le texte littéral avant '{'
             if (p > chunk_start) {
                 emit_indent(cg);
                 fprintf(cg->out, "fputs(\"%.*s\", stdout);\n", (int)(p - chunk_start), chunk_start);
             }
-            p++; // consomme '{'
+            p++;
             const char *var_start = p;
             while (p < end && *p != '}') {
                 p++;
             }
             size_t var_len = (size_t)(p - var_start);
-            ResolvedType var_type = cg_find_var(cg, var_start, var_len);
-            emit_print_var(cg, var_start, var_len, var_type);
+            SemaTypeKind var_kind = cg_find_var(cg, var_start, var_len);
+            emit_print_var(cg, var_start, var_len, var_kind);
 
             if (p < end && *p == '}') {
-                p++; // consomme '}'
+                p++;
             }
             chunk_start = p;
             continue;
@@ -273,7 +289,6 @@ static void emit_print_call(Codegen *cg, const Expr *call_expr) {
         p++;
     }
 
-    // Émet le reste du texte littéral après la dernière interpolation
     if (p > chunk_start) {
         emit_indent(cg);
         fprintf(cg->out, "fputs(\"%.*s\", stdout);\n", (int)(p - chunk_start), chunk_start);
@@ -332,7 +347,9 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             break;
 
         case EXPR_CAST:
-            fprintf(cg->out, "((%s)(", c_type_name(expr->as.cast.target_type));
+            fputs("((", cg->out);
+            emit_c_type(cg, expr->as.cast.target_type);
+            fputs(")(", cg->out);
             emit_expr(cg, expr->as.cast.expr);
             fputs("))", cg->out);
             break;
@@ -372,14 +389,14 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             break;
 
         case STMT_VAR_DECL: {
-            ResolvedType rt = type_expr_to_resolved(stmt->as.var_decl.type);
-            cg_add_var(cg, stmt->as.var_decl.name, rt);
+            cg_add_var(cg, stmt->as.var_decl.name, type_expr_kind(stmt->as.var_decl.type));
 
             emit_indent(cg);
             if (stmt->as.var_decl.is_const) {
                 fputs("const ", cg->out);
             }
-            fprintf(cg->out, "%s ", c_type_name(stmt->as.var_decl.type));
+            emit_c_type(cg, stmt->as.var_decl.type);
+            fputs(" ", cg->out);
             emit_token(cg, stmt->as.var_decl.name);
             if (stmt->as.var_decl.init != NULL) {
                 fputs(" = ", cg->out);
@@ -391,7 +408,7 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
 
         case STMT_ASSIGN:
             emit_indent(cg);
-            emit_token(cg, stmt->as.assign.target);
+            emit_expr(cg, stmt->as.assign.target);
             fprintf(cg->out, " %s ", c_op_str(stmt->as.assign.op));
             emit_expr(cg, stmt->as.assign.value);
             fputs(";\n", cg->out);
@@ -415,12 +432,13 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             break;
 
         case STMT_FOR_RANGE: {
-            ResolvedType rt = type_expr_to_resolved(stmt->as.for_range.var_type);
             cg_push_scope(cg);
-            cg_add_var(cg, stmt->as.for_range.var_name, rt);
+            cg_add_var(cg, stmt->as.for_range.var_name, type_expr_kind(stmt->as.for_range.var_type));
 
             emit_indent(cg);
-            fprintf(cg->out, "for (%s ", c_type_name(stmt->as.for_range.var_type));
+            fputs("for (", cg->out);
+            emit_c_type(cg, stmt->as.for_range.var_type);
+            fputs(" ", cg->out);
             emit_token(cg, stmt->as.for_range.var_name);
             fputs(" = ", cg->out);
             emit_expr(cg, stmt->as.for_range.start);
@@ -504,7 +522,8 @@ static void emit_op_signature(Codegen *cg, const OpDecl *op) {
         return;
     }
 
-    fprintf(cg->out, "%s ", c_type_name(op->return_type));
+    emit_c_type(cg, op->return_type);
+    fputs(" ", cg->out);
     emit_token(cg, op->name);
     fputs("(", cg->out);
     if (op->param_count == 0) {
@@ -514,7 +533,8 @@ static void emit_op_signature(Codegen *cg, const OpDecl *op) {
             if (i > 0) {
                 fputs(", ", cg->out);
             }
-            fprintf(cg->out, "%s ", c_type_name(op->params[i].type));
+            emit_c_type(cg, op->params[i].type);
+            fputs(" ", cg->out);
             emit_token(cg, op->params[i].name);
         }
     }
@@ -528,14 +548,13 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     cg.indent = 0;
     cg.scope = NULL;
 
-    // En-tête standard C11
     fputs("// Code C11 généré automatiquement par le compilateur Crux\n", out);
     fputs("#include <inttypes.h>\n", out);
     fputs("#include <stdbool.h>\n", out);
     fputs("#include <stdint.h>\n", out);
     fputs("#include <stdio.h>\n\n", out);
 
-    // 1. Prototypes des fonctions (hors main) pour permettre un ordre libre dans Crux
+    // 1. Prototypes des fonctions (hors main)
     for (size_t i = 0; i < program->op_count; i++) {
         if (!is_main_op(program->ops[i])) {
             emit_op_signature(&cg, program->ops[i]);
@@ -560,7 +579,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
             fputs("(void)argv;\n", out);
         } else {
             for (size_t p = 0; p < op->param_count; p++) {
-                cg_add_var(&cg, op->params[p].name, type_expr_to_resolved(op->params[p].type));
+                cg_add_var(&cg, op->params[p].name, type_expr_kind(op->params[p].type));
             }
         }
 
