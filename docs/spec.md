@@ -11,7 +11,7 @@ Ce document définit les règles syntaxiques et sémantiques officielles du lang
 3. **Null-Safety** : aucune valeur ni pointeur ne peut être `null` par défaut. Les valeurs potentiellement absentes utilisent `?Type` et doivent être déballées avant usage.
 4. **Zéro exception** : les fonctions pouvant échouer retournent `!Type` et sont gérées explicitement avec `catch`.
 5. **Visibilité binaire** : privé par défaut (`-` optionnel), public avec `+`.
-6. **Batteries incluses** : `String`, `List<T>`, `Map<K, V>`, `Set<T>`, `print`, I/O de base sont disponibles sans import. `import` ne sert qu'aux modules de votre projet.
+6. **Batteries incluses** : `String`, `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`, `print`, I/O de base (`fs`) sont disponibles sans import. `import` ne sert qu'aux modules de votre projet.
 
 ---
 
@@ -22,7 +22,7 @@ Ce document définit les règles syntaxiques et sémantiques officielles du lang
 * **Blocs** : délimités par `{ ... }`.
 * **Commentaires** : uniquement sur une ligne avec `//`.
 * **Mots-clés réservés** :
-  `var`, `const`, `op`, `type`, `mixin`, `enum`, `extend`, `use`, `import`, `extern`, `mem`,
+  `var`, `const`, `op`, `type`, `mixin`, `enum`, `extend`, `use`, `import`, `extern`, `mem`, `static`,
   `if`, `else`, `for`, `in`, `switch`, `case`, `default`, `break`, `continue`, `return`,
   `catch`, `self`, `none`, `true`, `false`, `void`.
 
@@ -52,8 +52,10 @@ Les modificateurs se lisent **de gauche à droite** et sont collés au type :
 
 * `String` : chaîne UTF-8 sécurisée représentée en C par `{ const char* data; uint64_t len; }` avec `\0` final caché (longueur $O(1)$ + compatible FFI C sans copie).
 * `List<T>` : tableau dynamique typé.
-* `Map<K, V>` : table de hachage générique.
-* `Set<T>` : ensemble générique.
+* `Dict<K, V>` : table de hachage clé → valeur générique.
+* `Set<T>` : ensemble générique de valeurs uniques.
+* `Stack<T>` : pile LIFO typée.
+* `Queue<T>` : file FIFO typée.
 
 ### 3.4 Conversions explicites
 

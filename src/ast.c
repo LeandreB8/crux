@@ -89,6 +89,9 @@ static void print_expr(const Expr *expr, int indent) {
         case EXPR_NONE:
             printf("NoneLit\n");
             break;
+        case EXPR_SELF:
+            printf("Self\n");
+            break;
         case EXPR_IDENT:
             printf("Ident(");
             print_token(expr->as.literal.token);
@@ -295,15 +298,46 @@ static void print_op_decl(const OpDecl *op, int indent) {
     print_stmt(op->body, indent + 1);
 }
 
+// Affiche une déclaration de `type` (champs, constructeur, méthodes).
+static void print_type_decl(const TypeDecl *td, int indent) {
+    print_indent(indent);
+    printf("TypeDecl ");
+    print_token(td->name);
+    printf(" (%zu fields, %zu methods)\n", td->field_count, td->method_count);
+    for (size_t i = 0; i < td->field_count; i++) {
+        const FieldDecl *f = &td->fields[i];
+        print_indent(indent + 1);
+        printf("%c%s%s ", f->is_public ? '+' : '-',
+               f->is_static ? "static " : "",
+               f->is_const ? "const" : "var");
+        print_type(f->type);
+        printf(" ");
+        print_token(f->name);
+        printf("\n");
+    }
+    if (td->ctor != NULL) {
+        print_indent(indent + 1);
+        printf("Ctor (%zu params)\n", td->ctor->param_count);
+        print_stmt(td->ctor->body, indent + 2);
+    }
+    for (size_t i = 0; i < td->method_count; i++) {
+        print_op_decl(&td->methods[i].op, indent + 1);
+    }
+}
+
 // Affiche l'AST complet d'un programme Crux.
 void ast_print_program(const Program *program) {
-    if (program->enum_count > 0) {
-        printf("Program (%zu enums, %zu ops)\n", program->enum_count, program->op_count);
+    if (program->enum_count > 0 || program->type_count > 0) {
+        printf("Program (%zu enums, %zu types, %zu ops)\n",
+               program->enum_count, program->type_count, program->op_count);
     } else {
         printf("Program (%zu ops)\n", program->op_count);
     }
     for (size_t i = 0; i < program->enum_count; i++) {
         print_enum_decl(program->enums[i], 1);
+    }
+    for (size_t i = 0; i < program->type_count; i++) {
+        print_type_decl(program->types[i], 1);
     }
     for (size_t i = 0; i < program->op_count; i++) {
         print_op_decl(program->ops[i], 1);

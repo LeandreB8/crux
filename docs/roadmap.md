@@ -26,11 +26,12 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] `enum` et `switch`
 
 ## Phase 3 — v0.3 : POO propre & Batteries incluses
-- [ ] `type` : attributs, visibilité (`+`/`-`), constructeur, méthodes, `self.` obligatoire, convention `to_s()`
+- [x] `type` : attributs, visibilité (`+`/`-`), constructeur, méthodes, `self.` obligatoire, convention `to_s()`
+- [x] Méthodes/attributs de classe (`static`) + introspection compile-time (`type_name()`, `field_count()`, `fields()`, `methods()`)
 - [ ] Héritage simple (`type B : A`)
-- [ ] `mixin` + `use`
+- [ ] `mixin` + `use` + mixins standards (`Comparable`, `Equatable`)
 - [ ] `extend` (sur `type` et sur types primitifs comme `i32`)
-- [ ] Collections natives : `List<T>`, `Map<K, V>`, `Set<T>`
+- [ ] Collections natives : `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`
 - [ ] I/O de base (`fs.read`, `fs.write`, entrée clavier)
 
 ## Phase 4 — v0.4 : Multi-fichiers & FFI C

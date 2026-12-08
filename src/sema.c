@@ -40,12 +40,18 @@ typedef struct {
     EnumDecl **enums;
     size_t enum_count;
     size_t enum_capacity;
+    TypeDecl **types;
+    size_t type_count;
+    size_t type_capacity;
     OpSymbol *ops;
     size_t op_count;
     size_t op_capacity;
     Scope *current_scope;
     SemaType *current_return_type;
-    int loop_depth; // > 0 si on est dans une boucle `for` (autorise break/continue)
+    TypeDecl *current_type; // Non-NULL dans une méthode ou un constructeur de ce `type`
+    bool in_ctor;           // true dans un constructeur (autorise init de champs const)
+    bool in_static_method;  // true dans une méthode static (`self` interdit)
+    int loop_depth;         // > 0 si on est dans une boucle `for` (autorise break/continue)
     bool had_error;
 } Sema;
 
@@ -77,6 +83,16 @@ static SemaType *make_wrapped_type(Arena *arena, SemaTypeKind kind, SemaType *in
 static SemaType *make_enum_type(Arena *arena, const char *name, size_t len) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = STYPE_ENUM;
+    t->inner = NULL;
+    t->name = name;
+    t->name_len = len;
+    return t;
+}
+
+// Alloue un SemaType représentant un `type` utilisateur nommé (ex: Player).
+static SemaType *make_struct_type(Arena *arena, const char *name, size_t len) {
+    SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
+    t->kind = STYPE_STRUCT;
     t->inner = NULL;
     t->name = name;
     t->name_len = len;
@@ -130,6 +146,7 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
             break;
         }
         case STYPE_ENUM:
+        case STYPE_STRUCT:
             snprintf(buf, buf_size, "%.*s", (int)type->name_len, type->name);
             break;
     }
@@ -167,7 +184,7 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
     if (a->kind == STYPE_POINTER || a->kind == STYPE_OPTIONAL || a->kind == STYPE_FALLIBLE) {
         return types_equal(a->inner, b->inner);
     }
-    if (a->kind == STYPE_ENUM) {
+    if (a->kind == STYPE_ENUM || a->kind == STYPE_STRUCT) {
         return a->name_len == b->name_len && memcmp(a->name, b->name, a->name_len) == 0;
     }
     return true;
@@ -323,6 +340,70 @@ static int find_enum_variant(const EnumDecl *en, const char *name, size_t len) {
     return -1;
 }
 
+// Cherche un `type` utilisateur déclaré au niveau du fichier.
+static TypeDecl *find_type(Sema *s, const char *name, size_t len) {
+    for (size_t i = 0; i < s->type_count; i++) {
+        if (slice_eq(s->types[i]->name.start, s->types[i]->name.length, name, len)) {
+            return s->types[i];
+        }
+    }
+    return NULL;
+}
+
+// Cherche un attribut dans un `type` (NULL si introuvable).
+static FieldDecl *find_field(const TypeDecl *td, const char *name, size_t len) {
+    for (size_t i = 0; i < td->field_count; i++) {
+        if (slice_eq(td->fields[i].name.start, td->fields[i].name.length, name, len)) {
+            return &td->fields[i];
+        }
+    }
+    return NULL;
+}
+
+// Cherche une méthode dans un `type` (NULL si introuvable).
+static MethodDecl *find_method(const TypeDecl *td, const char *name, size_t len) {
+    for (size_t i = 0; i < td->method_count; i++) {
+        if (slice_eq(td->methods[i].op.name.start, td->methods[i].op.name.length, name, len)) {
+            return &td->methods[i];
+        }
+    }
+    return NULL;
+}
+
+static SemaType *resolve_type(Sema *s, const TypeExpr *type);
+
+// Vérifie si `td` définit une méthode d'instance publique `+op String to_s()` (0 paramètre).
+static bool type_has_public_to_s(Sema *s, const TypeDecl *td) {
+    if (td == NULL) {
+        return false;
+    }
+    MethodDecl *m = find_method(td, "to_s", 4);
+    if (m == NULL || !m->is_public || m->is_static || m->op.param_count != 0) {
+        return false;
+    }
+    SemaType *ret = resolve_type(s, m->op.return_type);
+    return ret != NULL && ret->kind == STYPE_STRING;
+}
+
+// Vérifie les méthodes natives d'introspection compile-time sur tout `type` :
+// `type_name()`, `field_count()`, `fields()`, `methods()`. Renvoie NULL si ce n'en est pas une.
+static SemaType *check_introspection_call(Sema *s, const Expr *call_expr, Token mname) {
+    bool is_str_intro = slice_eq_cstr(mname.start, mname.length, "type_name") ||
+                        slice_eq_cstr(mname.start, mname.length, "fields") ||
+                        slice_eq_cstr(mname.start, mname.length, "methods");
+    bool is_u64_intro = slice_eq_cstr(mname.start, mname.length, "field_count");
+    if (!is_str_intro && !is_u64_intro) {
+        return NULL;
+    }
+    if (call_expr->as.call.arg_count != 0) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "la méthode d'introspection '%.*s()' ne prend aucun argument",
+                 (int)mname.length, mname.start);
+        sema_error(s, call_expr->line, call_expr->col, buf);
+    }
+    return make_simple_type(s->arena, is_str_intro ? STYPE_STRING : STYPE_U64);
+}
+
 // =========================================================================
 // Résolution d'un TypeExpr syntaxique en SemaType récursif
 // =========================================================================
@@ -381,6 +462,10 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
         EnumDecl *en = find_enum(s, name.start, name.length);
         if (en != NULL) {
             return make_enum_type(s->arena, en->name.start, en->name.length);
+        }
+        TypeDecl *td = find_type(s, name.start, name.length);
+        if (td != NULL) {
+            return make_struct_type(s->arena, td->name.start, td->name.length);
         }
         char buf[256];
         snprintf(buf, sizeof(buf), "type inconnu '%.*s'", (int)name.length, name.start);
@@ -448,9 +533,146 @@ static void check_print_interpolation(Sema *s, Token str_tok) {
     }
 }
 
-// Vérifie un appel de fonction (built-in `print` ou fonction `op` utilisateur).
+// Vérifie un appel de fonction, de méthode (`obj.m(...)`) ou de constructeur (`Player(...)`).
 static SemaType *check_call_expr(Sema *s, Expr *expr) {
     Expr *callee = expr->as.call.callee;
+
+    // 1. Appel de méthode : `Type.static_m(...)`, `obj.m(...)` ou introspection
+    if (callee != NULL && callee->kind == EXPR_MEMBER) {
+        Expr *obj = callee->as.member.object;
+        Token mname = callee->as.member.member;
+
+        // 1a. Appel sur un nom de type : `Player.guest()` ou `Player.type_name()`
+        if (obj != NULL && obj->kind == EXPR_IDENT) {
+            Token obj_tok = obj->as.literal.token;
+            if (find_var(s, obj_tok.start, obj_tok.length) == NULL) {
+                TypeDecl *static_td = find_type(s, obj_tok.start, obj_tok.length);
+                if (static_td != NULL) {
+                    obj->resolved_type = make_struct_type(s->arena, static_td->name.start,
+                                                          static_td->name.length);
+                    SemaType *intro = check_introspection_call(s, expr, mname);
+                    if (intro != NULL) {
+                        return intro;
+                    }
+                    MethodDecl *m = find_method(static_td, mname.start, mname.length);
+                    if (m == NULL) {
+                        char buf[256];
+                        snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur le type '%.*s'",
+                                 (int)mname.length, mname.start,
+                                 (int)static_td->name.length, static_td->name.start);
+                        sema_error(s, mname.line, mname.col, buf);
+                        return make_simple_type(s->arena, STYPE_ERROR);
+                    }
+                    if (!m->is_static) {
+                        char buf[256];
+                        snprintf(buf, sizeof(buf),
+                                 "la méthode '%.*s' de '%.*s' n'est pas static (appelez-la sur une instance)",
+                                 (int)mname.length, mname.start,
+                                 (int)static_td->name.length, static_td->name.start);
+                        sema_error(s, mname.line, mname.col, buf);
+                        return make_simple_type(s->arena, STYPE_ERROR);
+                    }
+                    if (!m->is_public && s->current_type != static_td) {
+                        char buf[256];
+                        snprintf(buf, sizeof(buf), "la méthode static '%.*s' de '%.*s' est privée",
+                                 (int)mname.length, mname.start,
+                                 (int)static_td->name.length, static_td->name.start);
+                        sema_error(s, mname.line, mname.col, buf);
+                    }
+                    if (expr->as.call.arg_count != m->op.param_count) {
+                        char buf[256];
+                        snprintf(buf, sizeof(buf),
+                                 "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                                 (int)static_td->name.length, static_td->name.start,
+                                 (int)mname.length, mname.start,
+                                 m->op.param_count, expr->as.call.arg_count);
+                        sema_error(s, expr->line, expr->col, buf);
+                        return resolve_type(s, m->op.return_type);
+                    }
+                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                        SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
+                        SemaType *param_t = resolve_type(s, m->op.params[i].type);
+                        if (!types_compatible(param_t, arg_t)) {
+                            char exp_s[64], got_s[64], buf[512];
+                            sema_type_format(param_t, exp_s, sizeof(exp_s));
+                            sema_type_format(arg_t, got_s, sizeof(got_s));
+                            snprintf(buf, sizeof(buf),
+                                     "argument %zu de '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                                     i + 1, (int)mname.length, mname.start, exp_s, got_s);
+                            sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
+                        }
+                    }
+                    return resolve_type(s, m->op.return_type);
+                }
+            }
+        }
+
+        // 1b. Appel sur une instance : `obj.methode(args...)` (fonctionne sur T et *T / self)
+        SemaType *obj_type = check_expr(s, obj);
+        if (is_error_type(obj_type)) {
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
+        if (st == NULL || st->kind != STYPE_STRUCT) {
+            sema_error(s, callee->line, callee->col,
+                       "appel de méthode uniquement supporté sur une instance de 'type'");
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        TypeDecl *td = find_type(s, st->name, st->name_len);
+        MethodDecl *m = (td != NULL) ? find_method(td, mname.start, mname.length) : NULL;
+        if (m == NULL) {
+            SemaType *intro = check_introspection_call(s, expr, mname);
+            if (intro != NULL) {
+                return intro;
+            }
+            char buf[256];
+            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur le type '%.*s'",
+                     (int)mname.length, mname.start, (int)st->name_len, st->name);
+            sema_error(s, mname.line, mname.col, buf);
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        if (m->is_static) {
+            char buf[256];
+            snprintf(buf, sizeof(buf),
+                     "la méthode '%.*s' est static : appelez-la via '%.*s.%.*s(...)'",
+                     (int)mname.length, mname.start,
+                     (int)td->name.length, td->name.start,
+                     (int)mname.length, mname.start);
+            sema_error(s, mname.line, mname.col, buf);
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        if (!m->is_public && s->current_type != td) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "la méthode '%.*s' de '%.*s' est privée",
+                     (int)mname.length, mname.start, (int)td->name.length, td->name.start);
+            sema_error(s, mname.line, mname.col, buf);
+        }
+        if (expr->as.call.arg_count != m->op.param_count) {
+            char buf[256];
+            snprintf(buf, sizeof(buf),
+                     "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                     (int)td->name.length, td->name.start,
+                     (int)mname.length, mname.start,
+                     m->op.param_count, expr->as.call.arg_count);
+            sema_error(s, expr->line, expr->col, buf);
+            return resolve_type(s, m->op.return_type);
+        }
+        for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+            SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
+            SemaType *param_t = resolve_type(s, m->op.params[i].type);
+            if (!types_compatible(param_t, arg_t)) {
+                char exp_s[64], got_s[64], buf[512];
+                sema_type_format(param_t, exp_s, sizeof(exp_s));
+                sema_type_format(arg_t, got_s, sizeof(got_s));
+                snprintf(buf, sizeof(buf),
+                         "argument %zu de '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                         i + 1, (int)mname.length, mname.start, exp_s, got_s);
+                sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
+            }
+        }
+        return resolve_type(s, m->op.return_type);
+    }
+
     if (callee == NULL || callee->kind != EXPR_IDENT) {
         sema_error(s, expr->line, expr->col, "appel de fonction invalide");
         return make_simple_type(s->arena, STYPE_ERROR);
@@ -467,8 +689,14 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         Expr *arg = expr->as.call.args[0];
         SemaType *arg_type = check_expr(s, arg);
         if (!is_error_type(arg_type) && arg_type->kind != STYPE_STRING) {
-            sema_error(s, arg->line, arg->col,
-                       "print() attend une chaîne String (utilisez \"{var}\")");
+            bool ok_to_s = false;
+            if (arg_type->kind == STYPE_STRUCT) {
+                ok_to_s = type_has_public_to_s(s, find_type(s, arg_type->name, arg_type->name_len));
+            }
+            if (!ok_to_s) {
+                sema_error(s, arg->line, arg->col,
+                           "print() attend une String ou un type avec '+op String to_s()'");
+            }
         } else if (arg->kind == EXPR_STRING) {
             check_print_interpolation(s, arg->as.literal.token);
         }
@@ -487,6 +715,34 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             sema_error(s, arg->line, arg->col, "error() attend une chaîne String");
         }
         return make_simple_type(s->arena, STYPE_ERROR_VAL);
+    }
+
+    // Constructeur d'un `type` : `Player(args...)`
+    TypeDecl *td = find_type(s, name.start, name.length);
+    if (td != NULL) {
+        size_t expected_params = (td->ctor != NULL) ? td->ctor->param_count : 0;
+        if (expr->as.call.arg_count != expected_params) {
+            char buf[256];
+            snprintf(buf, sizeof(buf),
+                     "constructeur '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                     (int)name.length, name.start, expected_params, expr->as.call.arg_count);
+            sema_error(s, expr->line, expr->col, buf);
+            return make_struct_type(s->arena, td->name.start, td->name.length);
+        }
+        for (size_t i = 0; i < expected_params; i++) {
+            SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
+            SemaType *param_t = resolve_type(s, td->ctor->params[i].type);
+            if (!types_compatible(param_t, arg_t)) {
+                char exp_s[64], got_s[64], buf[512];
+                sema_type_format(param_t, exp_s, sizeof(exp_s));
+                sema_type_format(arg_t, got_s, sizeof(got_s));
+                snprintf(buf, sizeof(buf),
+                         "argument %zu du constructeur '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                         i + 1, (int)name.length, name.start, exp_s, got_s);
+                sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
+            }
+        }
+        return make_struct_type(s->arena, td->name.start, td->name.length);
     }
 
     // Fonction `op` définie dans le fichier
@@ -635,6 +891,17 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
 
         case EXPR_NONE:
             result = make_simple_type(s->arena, STYPE_NONE);
+            break;
+
+        case EXPR_SELF:
+            if (s->current_type == NULL || s->in_static_method) {
+                sema_error(s, expr->line, expr->col,
+                           "'self' ne peut être utilisé que dans une méthode d'instance ou un constructeur");
+            } else {
+                SemaType *st = make_struct_type(s->arena, s->current_type->name.start,
+                                                s->current_type->name.length);
+                result = make_wrapped_type(s->arena, STYPE_POINTER, st);
+            }
             break;
 
         case EXPR_IDENT: {
@@ -811,6 +1078,42 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     result = make_enum_type(s->arena, en->name.start, en->name.length);
                     break;
                 }
+                // Attribut static de classe : `Player.MAX_HP` / `Player.count`
+                if (find_var(s, obj_tok.start, obj_tok.length) == NULL) {
+                    TypeDecl *static_td = find_type(s, obj_tok.start, obj_tok.length);
+                    if (static_td != NULL) {
+                        obj->resolved_type = make_struct_type(s->arena, static_td->name.start,
+                                                              static_td->name.length);
+                        FieldDecl *f = find_field(static_td, mem.start, mem.length);
+                        if (f == NULL) {
+                            char buf[256];
+                            snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                                     (int)mem.length, mem.start,
+                                     (int)static_td->name.length, static_td->name.start);
+                            sema_error(s, mem.line, mem.col, buf);
+                            break;
+                        }
+                        if (!f->is_static) {
+                            char buf[256];
+                            snprintf(buf, sizeof(buf),
+                                     "l'attribut '%.*s' de '%.*s' n'est pas static",
+                                     (int)mem.length, mem.start,
+                                     (int)static_td->name.length, static_td->name.start);
+                            sema_error(s, mem.line, mem.col, buf);
+                            break;
+                        }
+                        if (!f->is_public && s->current_type != static_td) {
+                            char buf[256];
+                            snprintf(buf, sizeof(buf), "l'attribut static '%.*s' de '%.*s' est privé",
+                                     (int)mem.length, mem.start,
+                                     (int)static_td->name.length, static_td->name.start);
+                            sema_error(s, mem.line, mem.col, buf);
+                            break;
+                        }
+                        result = resolve_type(s, f->type);
+                        break;
+                    }
+                }
             }
             SemaType *obj_type = check_expr(s, obj);
             if (is_error_type(obj_type)) {
@@ -827,8 +1130,39 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 sema_error(s, mem.line, mem.col, buf);
                 break;
             }
+            const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
+            if (st != NULL && st->kind == STYPE_STRUCT) {
+                TypeDecl *td = find_type(s, st->name, st->name_len);
+                FieldDecl *f = (td != NULL) ? find_field(td, mem.start, mem.length) : NULL;
+                if (f == NULL) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                             (int)mem.length, mem.start, (int)st->name_len, st->name);
+                    sema_error(s, mem.line, mem.col, buf);
+                    break;
+                }
+                if (f->is_static) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf),
+                             "l'attribut '%.*s' est static : accédez-y via '%.*s.%.*s'",
+                             (int)mem.length, mem.start,
+                             (int)td->name.length, td->name.start,
+                             (int)mem.length, mem.start);
+                    sema_error(s, mem.line, mem.col, buf);
+                    break;
+                }
+                if (!f->is_public && s->current_type != td) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' est privé",
+                             (int)mem.length, mem.start, (int)td->name.length, td->name.start);
+                    sema_error(s, mem.line, mem.col, buf);
+                    break;
+                }
+                result = resolve_type(s, f->type);
+                break;
+            }
             sema_error(s, expr->line, expr->col,
-                       "accès membre '.' uniquement supporté sur les énumérations et String.len");
+                       "accès membre '.' non supporté sur ce type");
             break;
         }
 
@@ -847,6 +1181,17 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     pt->kind == STYPE_POINTER ||
                     pt->kind == STYPE_ENUM ||
                     is_numeric(pt);
+                if (!printable && pt->kind == STYPE_STRUCT) {
+                    printable = type_has_public_to_s(s, find_type(s, pt->name, pt->name_len));
+                    if (!printable) {
+                        char buf[256];
+                        snprintf(buf, sizeof(buf),
+                                 "le type '%.*s' doit définir '+op String to_s()' pour être interpolé",
+                                 (int)pt->name_len, pt->name);
+                        sema_error(s, part->line, part->col, buf);
+                        continue;
+                    }
+                }
                 if (!printable) {
                     char p_s[64], buf[256];
                     sema_type_format(pt, p_s, sizeof(p_s));
@@ -917,12 +1262,109 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
     } else if (target->kind == EXPR_UNARY && target->as.unary.op == TOKEN_STAR) {
         // `*ptr = val` : vérifie que `ptr` est bien un pointeur `*T`
         target_type = check_expr(s, target);
+    } else if (target->kind == EXPR_MEMBER) {
+        // `Type.static_var = val`, `self.champ = val` ou `obj.champ = val`
+        Expr *obj = target->as.member.object;
+        Token mem = target->as.member.member;
+
+        // Cas 1 : affectation d'un attribut static de classe (`Player.count += 1`)
+        if (obj != NULL && obj->kind == EXPR_IDENT &&
+            find_var(s, obj->as.literal.token.start, obj->as.literal.token.length) == NULL) {
+            TypeDecl *static_td = find_type(s, obj->as.literal.token.start, obj->as.literal.token.length);
+            if (static_td != NULL) {
+                obj->resolved_type = make_struct_type(s->arena, static_td->name.start,
+                                                      static_td->name.length);
+                FieldDecl *f = find_field(static_td, mem.start, mem.length);
+                if (f == NULL) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                             (int)mem.length, mem.start,
+                             (int)static_td->name.length, static_td->name.start);
+                    sema_error(s, mem.line, mem.col, buf);
+                    return;
+                }
+                if (!f->is_static) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' n'est pas static",
+                             (int)mem.length, mem.start,
+                             (int)static_td->name.length, static_td->name.start);
+                    sema_error(s, mem.line, mem.col, buf);
+                    return;
+                }
+                if (!f->is_public && s->current_type != static_td) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "l'attribut static '%.*s' de '%.*s' est privé",
+                             (int)mem.length, mem.start,
+                             (int)static_td->name.length, static_td->name.start);
+                    sema_error(s, mem.line, mem.col, buf);
+                    return;
+                }
+                if (f->is_const) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "impossible de modifier la constante static '%.*s.%.*s'",
+                             (int)static_td->name.length, static_td->name.start,
+                             (int)mem.length, mem.start);
+                    sema_error(s, mem.line, mem.col, buf);
+                    return;
+                }
+                target_type = resolve_type(s, f->type);
+                target->resolved_type = target_type;
+                goto check_assign_compat;
+            }
+        }
+
+        SemaType *obj_type = check_expr(s, obj);
+        if (is_error_type(obj_type)) {
+            return;
+        }
+        if (obj->kind == EXPR_IDENT) {
+            VarSymbol *root = find_var(s, obj->as.literal.token.start, obj->as.literal.token.length);
+            if (root != NULL && root->is_const) {
+                char buf[256];
+                snprintf(buf, sizeof(buf), "impossible de modifier un attribut de la constante '%.*s'",
+                         (int)root->length, root->name);
+                sema_error(s, target->line, target->col, buf);
+                return;
+            }
+        }
+        const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
+        if (st == NULL || st->kind != STYPE_STRUCT) {
+            sema_error(s, target->line, target->col, "cible d'affectation membre invalide");
+            return;
+        }
+        TypeDecl *td = find_type(s, st->name, st->name_len);
+        FieldDecl *f = (td != NULL) ? find_field(td, mem.start, mem.length) : NULL;
+        if (f == NULL) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                     (int)mem.length, mem.start, (int)st->name_len, st->name);
+            sema_error(s, mem.line, mem.col, buf);
+            return;
+        }
+        if (!f->is_public && s->current_type != td) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' est privé",
+                     (int)mem.length, mem.start, (int)td->name.length, td->name.start);
+            sema_error(s, mem.line, mem.col, buf);
+            return;
+        }
+        bool allow_const_init = (s->in_ctor && s->current_type == td && obj->kind == EXPR_SELF);
+        if (f->is_const && !allow_const_init) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "impossible de modifier l'attribut constant '%.*s' de '%.*s'",
+                     (int)mem.length, mem.start, (int)td->name.length, td->name.start);
+            sema_error(s, mem.line, mem.col, buf);
+            return;
+        }
+        target_type = resolve_type(s, f->type);
+        target->resolved_type = target_type;
     } else {
         sema_error(s, target->line, target->col,
-                   "cible d'affectation invalide (variable ou *ptr attendu)");
+                   "cible d'affectation invalide (variable, champ ou *ptr attendu)");
         return;
     }
 
+    check_assign_compat:
     if (!types_compatible(target_type, val_type)) {
         char t_s[64], v_s[64], buf[512];
         sema_type_format(target_type, t_s, sizeof(t_s));
@@ -1312,6 +1754,50 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.enums[s.enum_count++] = en;
     }
 
+    // Passe 0b : enregistrer tous les `type` utilisateur et vérifier les doublons internes
+    for (size_t i = 0; i < program->type_count; i++) {
+        TypeDecl *td = program->types[i];
+        if (slice_eq_cstr(td->name.start, td->name.length, "String") ||
+            find_enum(&s, td->name.start, td->name.length) != NULL ||
+            find_type(&s, td->name.start, td->name.length) != NULL) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "type '%.*s' déjà défini",
+                     (int)td->name.length, td->name.start);
+            sema_error(&s, td->line, td->col, buf);
+            continue;
+        }
+        for (size_t a = 0; a < td->field_count; a++) {
+            for (size_t b = a + 1; b < td->field_count; b++) {
+                if (slice_eq(td->fields[a].name.start, td->fields[a].name.length,
+                             td->fields[b].name.start, td->fields[b].name.length)) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "attribut '%.*s' défini en double dans '%.*s'",
+                             (int)td->fields[b].name.length, td->fields[b].name.start,
+                             (int)td->name.length, td->name.start);
+                    sema_error(&s, td->fields[b].line, td->fields[b].col, buf);
+                }
+            }
+        }
+        for (size_t a = 0; a < td->method_count; a++) {
+            for (size_t b = a + 1; b < td->method_count; b++) {
+                if (slice_eq(td->methods[a].op.name.start, td->methods[a].op.name.length,
+                             td->methods[b].op.name.start, td->methods[b].op.name.length)) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf), "méthode '%.*s' définie en double dans '%.*s'",
+                             (int)td->methods[b].op.name.length, td->methods[b].op.name.start,
+                             (int)td->name.length, td->name.start);
+                    sema_error(&s, td->methods[b].op.line, td->methods[b].op.col, buf);
+                }
+            }
+        }
+
+        if (s.type_count == s.type_capacity) {
+            s.type_capacity = (s.type_capacity == 0) ? 4 : s.type_capacity * 2;
+            s.types = (TypeDecl **)realloc(s.types, s.type_capacity * sizeof(TypeDecl *));
+        }
+        s.types[s.type_count++] = td;
+    }
+
     // Passe 1 : enregistrer toutes les signatures `op`
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
@@ -1359,11 +1845,67 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         pop_scope(&s);
     }
 
+    // Passe 2b : vérifier les champs, constructeurs et méthodes de chaque `type`
+    for (size_t i = 0; i < program->type_count; i++) {
+        TypeDecl *td = program->types[i];
+        s.current_type = td;
+
+        for (size_t f = 0; f < td->field_count; f++) {
+            SemaType *ft = resolve_type(&s, td->fields[f].type);
+            if (ft->kind == STYPE_VOID) {
+                sema_error(&s, td->fields[f].line, td->fields[f].col,
+                           "un attribut ne peut pas être de type 'void'");
+            }
+            if (td->fields[f].default_init != NULL) {
+                SemaType *it = check_expr(&s, td->fields[f].default_init);
+                if (!types_compatible(ft, it)) {
+                    char f_s[64], i_s[64], buf[256];
+                    sema_type_format(ft, f_s, sizeof(f_s));
+                    sema_type_format(it, i_s, sizeof(i_s));
+                    snprintf(buf, sizeof(buf),
+                             "valeur par défaut incompatible pour l'attribut '%.*s' : '%s' attendu, '%s' trouvé",
+                             (int)td->fields[f].name.length, td->fields[f].name.start, f_s, i_s);
+                    sema_error(&s, td->fields[f].line, td->fields[f].col, buf);
+                }
+            }
+        }
+
+        if (td->ctor != NULL) {
+            s.in_ctor = true;
+            s.current_return_type = make_simple_type(arena, STYPE_VOID);
+            push_scope(&s);
+            for (size_t p = 0; p < td->ctor->param_count; p++) {
+                SemaType *pt = resolve_type(&s, td->ctor->params[p].type);
+                declare_var(&s, td->ctor->params[p].name, pt, false);
+            }
+            check_block(&s, td->ctor->body, false);
+            pop_scope(&s);
+            s.in_ctor = false;
+        }
+
+        for (size_t m = 0; m < td->method_count; m++) {
+            OpDecl *op = &td->methods[m].op;
+            s.in_static_method = td->methods[m].is_static;
+            s.current_return_type = resolve_type(&s, op->return_type);
+            push_scope(&s);
+            for (size_t p = 0; p < op->param_count; p++) {
+                SemaType *pt = resolve_type(&s, op->params[p].type);
+                declare_var(&s, op->params[p].name, pt, false);
+            }
+            check_block(&s, op->body, false);
+            pop_scope(&s);
+            s.in_static_method = false;
+        }
+
+        s.current_type = NULL;
+    }
+
     for (size_t i = 0; i < s.op_count; i++) {
         free(s.ops[i].param_types);
     }
     free(s.ops);
     free(s.enums);
+    free(s.types);
 
     return !s.had_error;
 }

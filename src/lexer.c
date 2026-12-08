@@ -25,6 +25,7 @@ static const Keyword KEYWORDS[] = {
     { "import",   TOKEN_IMPORT },
     { "extern",   TOKEN_EXTERN },
     { "mem",      TOKEN_MEM },
+    { "static",   TOKEN_STATIC },
 
     // Contrôle
     { "if",       TOKEN_IF },
@@ -413,6 +414,7 @@ const char *token_kind_name(TokenKind kind) {
         case TOKEN_IMPORT:     return "IMPORT";
         case TOKEN_EXTERN:     return "EXTERN";
         case TOKEN_MEM:        return "MEM";
+        case TOKEN_STATIC:     return "STATIC";
         case TOKEN_IF:         return "IF";
         case TOKEN_ELSE:       return "ELSE";
         case TOKEN_FOR:        return "FOR";

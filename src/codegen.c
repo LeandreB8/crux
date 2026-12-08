@@ -25,6 +25,7 @@ typedef struct {
     const Program *program;
     const TypeExpr *current_return_type;
     bool in_main;
+    bool in_ctor;
     FILE *out;
     int indent;
     int tmp_counter; // Compteur pour les variables temporaires `_crx_res_N` / `_crx_mem_N`
@@ -155,6 +156,105 @@ static bool cg_is_enum_name(const Codegen *cg, const char *name, size_t len) {
     return false;
 }
 
+// Cherche un `type` utilisateur dans le programme par son nom (NULL si introuvable).
+static const TypeDecl *cg_find_type(const Codegen *cg, const char *name, size_t len) {
+    if (cg == NULL || cg->program == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < cg->program->type_count; i++) {
+        Token tname = cg->program->types[i]->name;
+        if (tname.length == len && memcmp(tname.start, name, len) == 0) {
+            return cg->program->types[i];
+        }
+    }
+    return NULL;
+}
+
+// Cherche une méthode dans un `TypeDecl` par son nom (NULL si introuvable).
+static const MethodDecl *cg_find_method(const TypeDecl *td, const char *name, size_t len) {
+    if (td == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < td->method_count; i++) {
+        Token mname = td->methods[i].op.name;
+        if (mname.length == len && memcmp(mname.start, name, len) == 0) {
+            return &td->methods[i];
+        }
+    }
+    return NULL;
+}
+
+// Cherche un attribut dans un `TypeDecl` par son nom (NULL si introuvable).
+static const FieldDecl *cg_find_field(const TypeDecl *td, const char *name, size_t len) {
+    if (td == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < td->field_count; i++) {
+        Token fname = td->fields[i].name;
+        if (fname.length == len && memcmp(fname.start, name, len) == 0) {
+            return &td->fields[i];
+        }
+    }
+    return NULL;
+}
+
+// Émet l'expression C constante pour une méthode d'introspection compile-time sur `td`.
+// Renvoie true si `mname` est une méthode d'introspection reconnue.
+static bool emit_introspection_call(Codegen *cg, const TypeDecl *td, Token mname) {
+    if (td == NULL) {
+        return false;
+    }
+    if (slice_eq_cstr(mname.start, mname.length, "type_name")) {
+        fprintf(cg->out, "crx_str_lit(\"%.*s\", %zu)",
+                (int)td->name.length, td->name.start, td->name.length);
+        return true;
+    }
+    if (slice_eq_cstr(mname.start, mname.length, "field_count")) {
+        size_t inst_fields = 0;
+        for (size_t i = 0; i < td->field_count; i++) {
+            if (!td->fields[i].is_static) {
+                inst_fields++;
+            }
+        }
+        fprintf(cg->out, "UINT64_C(%zu)", inst_fields);
+        return true;
+    }
+    if (slice_eq_cstr(mname.start, mname.length, "fields")) {
+        fputs("crx_str_lit(\"", cg->out);
+        size_t total_len = 0;
+        bool first = true;
+        for (size_t i = 0; i < td->field_count; i++) {
+            if (td->fields[i].is_static) {
+                continue;
+            }
+            if (!first) {
+                fputs(", ", cg->out);
+                total_len += 2;
+            }
+            emit_token(cg, td->fields[i].name);
+            total_len += td->fields[i].name.length;
+            first = false;
+        }
+        fprintf(cg->out, "\", %zu)", total_len);
+        return true;
+    }
+    if (slice_eq_cstr(mname.start, mname.length, "methods")) {
+        fputs("crx_str_lit(\"", cg->out);
+        size_t total_len = 0;
+        for (size_t i = 0; i < td->method_count; i++) {
+            if (i > 0) {
+                fputs(", ", cg->out);
+                total_len += 2;
+            }
+            emit_token(cg, td->methods[i].op.name);
+            total_len += td->methods[i].op.name.length;
+        }
+        fprintf(cg->out, "\", %zu)", total_len);
+        return true;
+    }
+    return false;
+}
+
 // Renvoie le suffixe utilisé pour nommer les types/helpers CrxOpt_<suffix> et CrxRes_<suffix>.
 static const char *opt_suffix(SemaTypeKind kind) {
     switch (kind) {
@@ -180,6 +280,8 @@ static const char *opt_suffix(SemaTypeKind kind) {
 static void emit_sema_suffix(Codegen *cg, const SemaType *type) {
     if (type != NULL && type->kind == STYPE_ENUM) {
         fprintf(cg->out, "Enum_%.*s", (int)type->name_len, type->name);
+    } else if (type != NULL && type->kind == STYPE_STRUCT) {
+        fprintf(cg->out, "Type_%.*s", (int)type->name_len, type->name);
     } else {
         fputs(opt_suffix(type != NULL ? type->kind : STYPE_I32), cg->out);
     }
@@ -191,6 +293,10 @@ static void emit_type_suffix(Codegen *cg, const TypeExpr *type) {
         Token name = type->as.simple.name;
         if (cg_is_enum_name(cg, name.start, name.length)) {
             fprintf(cg->out, "Enum_%.*s", (int)name.length, name.start);
+            return;
+        }
+        if (cg_find_type(cg, name.start, name.length) != NULL) {
+            fprintf(cg->out, "Type_%.*s", (int)name.length, name.start);
             return;
         }
     }
@@ -220,6 +326,10 @@ static void emit_sema_c_type(Codegen *cg, const SemaType *type) {
     }
     if (type->kind == STYPE_ENUM) {
         fprintf(cg->out, "CrxEnum_%.*s", (int)type->name_len, type->name);
+        return;
+    }
+    if (type->kind == STYPE_STRUCT) {
+        fprintf(cg->out, "CrxType_%.*s", (int)type->name_len, type->name);
         return;
     }
     switch (type->kind) {
@@ -273,6 +383,10 @@ static void emit_c_type(Codegen *cg, const TypeExpr *type) {
         Token name = type->as.simple.name;
         if (cg_is_enum_name(cg, name.start, name.length)) {
             fprintf(cg->out, "CrxEnum_%.*s", (int)name.length, name.start);
+            return;
+        }
+        if (cg_find_type(cg, name.start, name.length) != NULL) {
+            fprintf(cg->out, "CrxType_%.*s", (int)name.length, name.start);
             return;
         }
     }
@@ -500,13 +614,37 @@ static void emit_optional_helpers(FILE *out) {
 // =========================================================================
 
 static void emit_expr(Codegen *cg, const Expr *expr);
+static void emit_expr_as_string(Codegen *cg, const Expr *expr);
 
-// Traduit un appel `print(expr)` en `crx_print_str(expr)` sans `\n` automatique.
+// Émet un pointeur vers une instance de `type` pour un appel de méthode `obj.m(...)`.
+static void emit_self_arg(Codegen *cg, const Expr *obj) {
+    const SemaType *ot = obj->resolved_type;
+    if (ot != NULL && ot->kind == STYPE_POINTER) {
+        emit_expr(cg, obj);
+        return;
+    }
+    bool is_lvalue = (obj->kind == EXPR_IDENT || obj->kind == EXPR_MEMBER ||
+                      (obj->kind == EXPR_UNARY && obj->as.unary.op == TOKEN_STAR));
+    if (is_lvalue) {
+        fputs("&(", cg->out);
+        emit_expr(cg, obj);
+        fputs(")", cg->out);
+    } else if (ot != NULL && ot->kind == STYPE_STRUCT) {
+        // Rvalue temporaire : tableau compound literal de 1 élément qui se dégrade en pointeur
+        fprintf(cg->out, "((CrxType_%.*s[]){ (", (int)ot->name_len, ot->name);
+        emit_expr(cg, obj);
+        fputs(") })", cg->out);
+    } else {
+        emit_expr(cg, obj);
+    }
+}
+
+// Traduit un appel `print(expr)` en `crx_print_str(...)` sans `\n` automatique.
 static void emit_print_call(Codegen *cg, const Expr *call_expr) {
     const Expr *arg = call_expr->as.call.args[0];
     emit_indent(cg);
     fputs("crx_print_str(", cg->out);
-    emit_expr(cg, arg);
+    emit_expr_as_string(cg, arg);
     fputs(");\n", cg->out);
 }
 
@@ -657,6 +795,11 @@ static void emit_expr_as_string(Codegen *cg, const Expr *expr) {
             emit_expr(cg, expr);
             fputs(")", cg->out);
             break;
+        case STYPE_STRUCT:
+            fprintf(cg->out, "crx_method_%.*s_to_s(", (int)t->name_len, t->name);
+            emit_self_arg(cg, expr);
+            fputs(")", cg->out);
+            break;
         default:
             fputs("crx_str_lit(\"<val>\", 5)", cg->out);
             break;
@@ -688,6 +831,10 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
 
         case EXPR_NONE:
             fputs("NULL", cg->out);
+            break;
+
+        case EXPR_SELF:
+            fputs("self", cg->out);
             break;
 
         case EXPR_UNARY:
@@ -734,6 +881,48 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
         }
 
         case EXPR_CALL: {
+            // Appel de méthode : `Type.static_m(...)`, `obj.m(...)` ou introspection
+            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_MEMBER) {
+                const Expr *obj = expr->as.call.callee->as.member.object;
+                Token mname = expr->as.call.callee->as.member.member;
+                const SemaType *ot = obj->resolved_type;
+                const SemaType *st = (ot != NULL && ot->kind == STYPE_POINTER) ? ot->inner : ot;
+                if (st != NULL && st->kind == STYPE_STRUCT) {
+                    const TypeDecl *td = cg_find_type(cg, st->name, st->name_len);
+                    const MethodDecl *m = cg_find_method(td, mname.start, mname.length);
+                    if (m == NULL && emit_introspection_call(cg, td, mname)) {
+                        break;
+                    }
+                    if (m != NULL && m->is_static) {
+                        fprintf(cg->out, "crx_static_op_%.*s_%.*s(",
+                                (int)st->name_len, st->name,
+                                (int)mname.length, mname.start);
+                        for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                            if (i > 0) {
+                                fputs(", ", cg->out);
+                            }
+                            const TypeExpr *pt = (i < m->op.param_count) ? m->op.params[i].type : NULL;
+                            emit_expr_for_type(cg, expr->as.call.args[i], pt);
+                        }
+                        fputs(")", cg->out);
+                        break;
+                    }
+                    fprintf(cg->out, "crx_method_%.*s_%.*s(",
+                            (int)st->name_len, st->name,
+                            (int)mname.length, mname.start);
+                    emit_self_arg(cg, obj);
+                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                        fputs(", ", cg->out);
+                        const TypeExpr *pt = (m != NULL && i < m->op.param_count)
+                                                 ? m->op.params[i].type
+                                                 : NULL;
+                        emit_expr_for_type(cg, expr->as.call.args[i], pt);
+                    }
+                    fputs(")", cg->out);
+                    break;
+                }
+            }
+
             // `error("msg")` renvoie directement la chaîne CrxError
             if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT &&
                 slice_eq_cstr(expr->as.call.callee->as.literal.token.start,
@@ -741,6 +930,26 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 expr->as.call.arg_count == 1) {
                 emit_expr(cg, expr->as.call.args[0]);
                 break;
+            }
+
+            // Appel de constructeur `Player(args...)` -> `crx_new_Player(args...)`
+            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT) {
+                Token cname = expr->as.call.callee->as.literal.token;
+                const TypeDecl *td = cg_find_type(cg, cname.start, cname.length);
+                if (td != NULL) {
+                    fprintf(cg->out, "crx_new_%.*s(", (int)cname.length, cname.start);
+                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                        if (i > 0) {
+                            fputs(", ", cg->out);
+                        }
+                        const TypeExpr *pt = (td->ctor != NULL && i < td->ctor->param_count)
+                                                 ? td->ctor->params[i].type
+                                                 : NULL;
+                        emit_expr_for_type(cg, expr->as.call.args[i], pt);
+                    }
+                    fputs(")", cg->out);
+                    break;
+                }
             }
 
             const OpDecl *callee_op = NULL;
@@ -809,6 +1018,30 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 fputs("((", cg->out);
                 emit_expr(cg, expr->as.member.object);
                 fputs(").len)", cg->out);
+            } else if (expr->as.member.object != NULL &&
+                       expr->as.member.object->resolved_type != NULL) {
+                const SemaType *ot = expr->as.member.object->resolved_type;
+                if (ot->kind == STYPE_POINTER && ot->inner != NULL &&
+                    ot->inner->kind == STYPE_STRUCT) {
+                    fputs("(", cg->out);
+                    emit_expr(cg, expr->as.member.object);
+                    fputs(")->", cg->out);
+                    emit_token(cg, expr->as.member.member);
+                } else if (ot->kind == STYPE_STRUCT) {
+                    const TypeDecl *td = cg_find_type(cg, ot->name, ot->name_len);
+                    const FieldDecl *f = cg_find_field(td, expr->as.member.member.start,
+                                                       expr->as.member.member.length);
+                    if (f != NULL && f->is_static) {
+                        fprintf(cg->out, "crx_static_%.*s_%.*s",
+                                (int)ot->name_len, ot->name,
+                                (int)expr->as.member.member.length, expr->as.member.member.start);
+                    } else {
+                        fputs("(", cg->out);
+                        emit_expr(cg, expr->as.member.object);
+                        fputs(").", cg->out);
+                        emit_token(cg, expr->as.member.member);
+                    }
+                }
             }
             break;
 
@@ -1115,8 +1348,10 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
                         fputs("crx_arena_free(&_crx_global_arena);\n", cg->out);
                     }
                     emit_indent(cg);
-                    if (cg->current_return_type != NULL &&
-                        cg->current_return_type->kind == TYPE_FALLIBLE) {
+                    if (cg->in_ctor) {
+                        fputs("return _self_val;\n", cg->out);
+                    } else if (cg->current_return_type != NULL &&
+                               cg->current_return_type->kind == TYPE_FALLIBLE) {
                         fputs("return ((CrxRes_void){ .ok = true, .err = { \"\", 0 } });\n", cg->out);
                     } else {
                         fputs("return;\n", cg->out);
@@ -1125,6 +1360,10 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
                 break;
             }
             emit_indent(cg);
+            if (cg->in_ctor) {
+                fputs("return _self_val;\n", cg->out);
+                break;
+            }
             fputs("return", cg->out);
             if (stmt->as.return_stmt.value != NULL) {
                 fputs(" ", cg->out);
@@ -1251,12 +1490,139 @@ static void emit_enum_decls(FILE *out, const Program *program) {
     }
 }
 
+// Émet les `typedef struct` C11 et les helpers CrxOpt_/CrxRes_ pour chaque `type` Crux.
+static void emit_type_decls(Codegen *cg) {
+    const Program *program = cg->program;
+    FILE *out = cg->out;
+    if (program->type_count == 0) {
+        return;
+    }
+
+    fputs("// Déclarations anticipées des types utilisateur\n", out);
+    for (size_t i = 0; i < program->type_count; i++) {
+        const TypeDecl *td = program->types[i];
+        fprintf(out, "typedef struct CrxType_%.*s CrxType_%.*s;\n",
+                (int)td->name.length, td->name.start,
+                (int)td->name.length, td->name.start);
+    }
+    fputs("\n", out);
+
+    fputs("// Définitions des structs et helpers ?T / !T pour les types utilisateur\n", out);
+    for (size_t i = 0; i < program->type_count; i++) {
+        const TypeDecl *td = program->types[i];
+        fprintf(out, "struct CrxType_%.*s {\n", (int)td->name.length, td->name.start);
+        size_t inst_fields = 0;
+        for (size_t f = 0; f < td->field_count; f++) {
+            if (td->fields[f].is_static) {
+                continue;
+            }
+            fputs("    ", out);
+            emit_c_type(cg, td->fields[f].type);
+            fputs(" ", out);
+            emit_token(cg, td->fields[f].name);
+            fputs(";\n", out);
+            inst_fields++;
+        }
+        if (inst_fields == 0) {
+            fputs("    int _dummy;\n", out);
+        }
+        fputs("};\n", out);
+
+        // Variables globales C pour les attributs `static` de ce type
+        for (size_t f = 0; f < td->field_count; f++) {
+            if (!td->fields[f].is_static) {
+                continue;
+            }
+            fputs("static ", out);
+            emit_c_type(cg, td->fields[f].type);
+            fprintf(out, " crx_static_%.*s_%.*s;\n",
+                    (int)td->name.length, td->name.start,
+                    (int)td->fields[f].name.length, td->fields[f].name.start);
+        }
+
+        fprintf(out,
+                "typedef struct { bool has_value; CrxType_%.*s value; } CrxOpt_Type_%.*s;\n",
+                (int)td->name.length, td->name.start,
+                (int)td->name.length, td->name.start);
+        fprintf(out,
+                "static inline CrxType_%.*s crx_unwrap_Type_%.*s(CrxOpt_Type_%.*s opt, CrxType_%.*s fallback) {\n"
+                "    return opt.has_value ? opt.value : fallback;\n"
+                "}\n",
+                (int)td->name.length, td->name.start,
+                (int)td->name.length, td->name.start,
+                (int)td->name.length, td->name.start,
+                (int)td->name.length, td->name.start);
+        fprintf(out,
+                "typedef struct { bool ok; CrxType_%.*s value; CrxError err; } CrxRes_Type_%.*s;\n\n",
+                (int)td->name.length, td->name.start,
+                (int)td->name.length, td->name.start);
+    }
+}
+
+// Émet la signature du constructeur `crx_new_<Nom>(...)`.
+static void emit_ctor_signature(Codegen *cg, const TypeDecl *td) {
+    fprintf(cg->out, "CrxType_%.*s crx_new_%.*s(",
+            (int)td->name.length, td->name.start,
+            (int)td->name.length, td->name.start);
+    if (td->ctor == NULL || td->ctor->param_count == 0) {
+        fputs("void", cg->out);
+    } else {
+        for (size_t i = 0; i < td->ctor->param_count; i++) {
+            if (i > 0) {
+                fputs(", ", cg->out);
+            }
+            emit_c_type(cg, td->ctor->params[i].type);
+            fputs(" ", cg->out);
+            emit_token(cg, td->ctor->params[i].name);
+        }
+    }
+    fputs(")", cg->out);
+}
+
+// Émet la signature d'une méthode (instance avec `self`, ou `static` sans `self`).
+static void emit_method_signature(Codegen *cg, const TypeDecl *td, const MethodDecl *m) {
+    const OpDecl *op = &m->op;
+    emit_c_type(cg, op->return_type);
+    if (m->is_static) {
+        fprintf(cg->out, " crx_static_op_%.*s_%.*s(",
+                (int)td->name.length, td->name.start,
+                (int)op->name.length, op->name.start);
+        if (op->param_count == 0) {
+            fputs("void", cg->out);
+        } else {
+            for (size_t i = 0; i < op->param_count; i++) {
+                if (i > 0) {
+                    fputs(", ", cg->out);
+                }
+                emit_c_type(cg, op->params[i].type);
+                fputs(" ", cg->out);
+                emit_token(cg, op->params[i].name);
+            }
+        }
+        fputs(")", cg->out);
+        return;
+    }
+
+    fprintf(cg->out, " crx_method_%.*s_%.*s(CrxType_%.*s *self",
+            (int)td->name.length, td->name.start,
+            (int)op->name.length, op->name.start,
+            (int)td->name.length, td->name.start);
+    for (size_t i = 0; i < op->param_count; i++) {
+        fputs(", ", cg->out);
+        emit_c_type(cg, op->params[i].type);
+        fputs(" ", cg->out);
+        emit_token(cg, op->params[i].name);
+    }
+    fputs(")", cg->out);
+}
+
 // Traduit tout un Program Crux en un fichier source C11 autonome.
 bool codegen_emit_c(const Program *program, FILE *out) {
     Codegen cg;
     cg.program = program;
     cg.current_return_type = NULL;
     cg.in_main = false;
+    cg.in_ctor = false;
     cg.out = out;
     cg.indent = 0;
     cg.tmp_counter = 0;
@@ -1275,8 +1641,18 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     emit_runtime_helpers(out);
     emit_optional_helpers(out);
     emit_enum_decls(out, program);
+    emit_type_decls(&cg);
 
-    // 1. Prototypes des fonctions (hors main)
+    // 1. Prototypes des constructeurs, méthodes et fonctions (hors main)
+    for (size_t i = 0; i < program->type_count; i++) {
+        const TypeDecl *td = program->types[i];
+        emit_ctor_signature(&cg, td);
+        fputs(";\n", out);
+        for (size_t m = 0; m < td->method_count; m++) {
+            emit_method_signature(&cg, td, &td->methods[m]);
+            fputs(";\n", out);
+        }
+    }
     for (size_t i = 0; i < program->op_count; i++) {
         if (!is_main_op(program->ops[i])) {
             emit_op_signature(&cg, program->ops[i]);
@@ -1284,6 +1660,72 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         }
     }
     fputs("\n", out);
+
+    // 1b. Définitions des constructeurs et méthodes de chaque `type`
+    for (size_t i = 0; i < program->type_count; i++) {
+        const TypeDecl *td = program->types[i];
+
+        // Constructeur `crx_new_<Nom>`
+        cg.current_return_type = NULL;
+        cg.in_main = false;
+        cg.in_ctor = true;
+        cg.mem_depth = 0;
+        emit_ctor_signature(&cg, td);
+        fputs(" {\n", out);
+        cg.indent = 1;
+        cg_push_scope(&cg);
+        emit_indent(&cg);
+        fprintf(out, "CrxType_%.*s _self_val = {0};\n", (int)td->name.length, td->name.start);
+        emit_indent(&cg);
+        fprintf(out, "CrxType_%.*s *self = &_self_val;\n", (int)td->name.length, td->name.start);
+        emit_indent(&cg);
+        fputs("(void)self;\n", out);
+        for (size_t f = 0; f < td->field_count; f++) {
+            if (!td->fields[f].is_static && td->fields[f].default_init != NULL) {
+                emit_indent(&cg);
+                fputs("self->", out);
+                emit_token(&cg, td->fields[f].name);
+                fputs(" = ", out);
+                emit_expr_for_type(&cg, td->fields[f].default_init, td->fields[f].type);
+                fputs(";\n", out);
+            }
+        }
+        if (td->ctor != NULL) {
+            for (size_t s = 0; s < td->ctor->body->as.block.count; s++) {
+                emit_stmt(&cg, td->ctor->body->as.block.stmts[s]);
+            }
+        }
+        emit_indent(&cg);
+        fputs("return _self_val;\n", out);
+        cg_pop_scope(&cg);
+        cg.indent = 0;
+        cg.in_ctor = false;
+        fputs("}\n\n", out);
+
+        // Méthodes d'instance et méthodes `static`
+        for (size_t m = 0; m < td->method_count; m++) {
+            const MethodDecl *md = &td->methods[m];
+            const OpDecl *op = &md->op;
+            cg.current_return_type = op->return_type;
+            cg.in_main = false;
+            cg.in_ctor = false;
+            cg.mem_depth = 0;
+            emit_method_signature(&cg, td, md);
+            fputs(" {\n", out);
+            cg.indent = 1;
+            cg_push_scope(&cg);
+            if (!md->is_static) {
+                emit_indent(&cg);
+                fputs("(void)self;\n", out);
+            }
+            for (size_t s = 0; s < op->body->as.block.count; s++) {
+                emit_stmt(&cg, op->body->as.block.stmts[s]);
+            }
+            cg_pop_scope(&cg);
+            cg.indent = 0;
+            fputs("}\n\n", out);
+        }
+    }
 
     // 2. Définitions complètes de chaque fonction `op`
     for (size_t i = 0; i < program->op_count; i++) {
@@ -1304,6 +1746,20 @@ bool codegen_emit_c(const Program *program, FILE *out) {
             fputs("(void)argv;\n", out);
             emit_indent(&cg);
             fputs("(void)_crx_active_arena;\n", out);
+            // Initialisation des attributs `static` de tous les `type`
+            for (size_t t = 0; t < program->type_count; t++) {
+                const TypeDecl *td = program->types[t];
+                for (size_t f = 0; f < td->field_count; f++) {
+                    if (td->fields[f].is_static && td->fields[f].default_init != NULL) {
+                        emit_indent(&cg);
+                        fprintf(out, "crx_static_%.*s_%.*s = ",
+                                (int)td->name.length, td->name.start,
+                                (int)td->fields[f].name.length, td->fields[f].name.start);
+                        emit_expr_for_type(&cg, td->fields[f].default_init, td->fields[f].type);
+                        fputs(";\n", out);
+                    }
+                }
+            }
         } else {
             for (size_t p = 0; p < op->param_count; p++) {
                 cg_add_var(&cg, op->params[p].name, type_expr_kind(op->params[p].type));

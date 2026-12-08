@@ -405,6 +405,12 @@ static Expr *parse_primary(Parser *p) {
         e->as.literal.token = tok;
         return e;
     }
+    if (tok.kind == TOKEN_SELF) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_SELF, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
     if (tok.kind == TOKEN_IDENT) {
         advance(p);
         Expr *e = new_expr(p, EXPR_IDENT, tok);
@@ -984,12 +990,9 @@ static EnumDecl *parse_enum_decl(Parser *p) {
     return decl;
 }
 
-// Analyse une déclaration de fonction : `op TypeRetour nom(Type p1, ...) { ... }`.
-static OpDecl *parse_op_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_OP, "'op' attendu pour déclarer une fonction");
-    TypeExpr *return_type = parse_type(p);
-    Token name = expect(p, TOKEN_IDENT, "Nom de fonction attendu");
-    expect(p, TOKEN_LPAREN, "'(' attendu après le nom de la fonction");
+// Analyse une liste de paramètres `(Type p1, Type p2, ...)` (parenthèses incluses).
+static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
+    expect(p, TOKEN_LPAREN, "'(' attendu pour la liste de paramètres");
 
     Param *params = NULL;
     size_t count = 0;
@@ -1011,19 +1014,149 @@ static OpDecl *parse_op_decl(Parser *p) {
     }
     expect(p, TOKEN_RPAREN, "')' attendu après la liste de paramètres");
 
+    *out_count = count;
+    if (count > 0) {
+        *out_params = (Param *)arena_alloc(p->arena, count * sizeof(Param));
+        memcpy(*out_params, params, count * sizeof(Param));
+    } else {
+        *out_params = NULL;
+    }
+    free(params);
+}
+
+// Analyse une déclaration de fonction : `op TypeRetour nom(Type p1, ...) { ... }`.
+static OpDecl *parse_op_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_OP, "'op' attendu pour déclarer une fonction");
+    TypeExpr *return_type = parse_type(p);
+    Token name = expect(p, TOKEN_IDENT, "Nom de fonction attendu");
+
+    Param *params = NULL;
+    size_t count = 0;
+    parse_param_list(p, &params, &count);
+
     skip_newlines(p);
     Stmt *body = parse_block(p);
 
     OpDecl *decl = (OpDecl *)arena_alloc(p->arena, sizeof(OpDecl));
     decl->return_type = return_type;
     decl->name = name;
+    decl->params = params;
     decl->param_count = count;
-    if (count > 0) {
-        decl->params = (Param *)arena_alloc(p->arena, count * sizeof(Param));
-        memcpy(decl->params, params, count * sizeof(Param));
-    }
-    free(params);
     decl->body = body;
+    decl->line = kw.line;
+    decl->col = kw.col;
+    return decl;
+}
+
+// Analyse une déclaration de classe/struct : `type Nom { champs, constructeur, méthodes }`.
+static TypeDecl *parse_type_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_TYPE, "'type' attendu");
+    Token name = expect(p, TOKEN_IDENT, "Nom de type attendu");
+    skip_newlines(p);
+    expect(p, TOKEN_LBRACE, "'{' attendu après le nom du type");
+    skip_newlines(p);
+
+    FieldDecl *fields = NULL;
+    size_t field_count = 0;
+    size_t field_cap = 0;
+
+    MethodDecl *methods = NULL;
+    size_t method_count = 0;
+    size_t method_cap = 0;
+
+    CtorDecl *ctor = NULL;
+
+    while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        bool is_public = false;
+        if (match(p, TOKEN_PLUS)) {
+            is_public = true;
+        } else if (match(p, TOKEN_MINUS)) {
+            is_public = false;
+        }
+
+        bool is_static = match(p, TOKEN_STATIC);
+
+        Token member_tok = peek(p);
+        if (member_tok.kind == TOKEN_VAR || member_tok.kind == TOKEN_CONST) {
+            bool is_const = (member_tok.kind == TOKEN_CONST);
+            advance(p);
+            TypeExpr *ftype = parse_type(p);
+            Token fname = expect(p, TOKEN_IDENT, "Nom d'attribut attendu");
+            Expr *init = NULL;
+            if (match(p, TOKEN_EQ)) {
+                init = parse_expr(p);
+            }
+            expect_stmt_end(p);
+
+            if (field_count == field_cap) {
+                field_cap = (field_cap == 0) ? 4 : field_cap * 2;
+                fields = (FieldDecl *)realloc(fields, field_cap * sizeof(FieldDecl));
+            }
+            fields[field_count].is_public = is_public;
+            fields[field_count].is_static = is_static;
+            fields[field_count].is_const = is_const;
+            fields[field_count].type = ftype;
+            fields[field_count].name = fname;
+            fields[field_count].default_init = init;
+            fields[field_count].line = member_tok.line;
+            fields[field_count].col = member_tok.col;
+            field_count++;
+        } else if (member_tok.kind == TOKEN_OP) {
+            OpDecl *op = parse_op_decl(p);
+            if (method_count == method_cap) {
+                method_cap = (method_cap == 0) ? 4 : method_cap * 2;
+                methods = (MethodDecl *)realloc(methods, method_cap * sizeof(MethodDecl));
+            }
+            methods[method_count].is_public = is_public;
+            methods[method_count].is_static = is_static;
+            methods[method_count].op = *op;
+            method_count++;
+        } else if (!is_static && member_tok.kind == TOKEN_IDENT &&
+                   member_tok.length == name.length &&
+                   memcmp(member_tok.start, name.start, name.length) == 0 &&
+                   peek_at(p, 1).kind == TOKEN_LPAREN) {
+            advance(p); // consomme le nom du constructeur
+            if (ctor != NULL) {
+                parser_error(p, member_tok, "Un 'type' ne peut définir qu'un seul constructeur");
+            }
+            Param *params = NULL;
+            size_t param_count = 0;
+            parse_param_list(p, &params, &param_count);
+            skip_newlines(p);
+            Stmt *body = parse_block(p);
+
+            ctor = (CtorDecl *)arena_alloc(p->arena, sizeof(CtorDecl));
+            ctor->params = params;
+            ctor->param_count = param_count;
+            ctor->body = body;
+            ctor->line = member_tok.line;
+            ctor->col = member_tok.col;
+        } else {
+            parser_error(p, member_tok, "Attribut ('var'/'const'), méthode ('op') ou constructeur attendu dans 'type'");
+            advance(p);
+        }
+        skip_newlines(p);
+    }
+
+    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le 'type'");
+
+    TypeDecl *decl = (TypeDecl *)arena_alloc(p->arena, sizeof(TypeDecl));
+    decl->name = name;
+    decl->field_count = field_count;
+    if (field_count > 0) {
+        decl->fields = (FieldDecl *)arena_alloc(p->arena, field_count * sizeof(FieldDecl));
+        memcpy(decl->fields, fields, field_count * sizeof(FieldDecl));
+    }
+    free(fields);
+
+    decl->ctor = ctor;
+    decl->method_count = method_count;
+    if (method_count > 0) {
+        decl->methods = (MethodDecl *)arena_alloc(p->arena, method_count * sizeof(MethodDecl));
+        memcpy(decl->methods, methods, method_count * sizeof(MethodDecl));
+    }
+    free(methods);
+
     decl->line = kw.line;
     decl->col = kw.col;
     return decl;
@@ -1085,6 +1218,10 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
     size_t enum_count = 0;
     size_t enum_cap = 0;
 
+    TypeDecl **types = NULL;
+    size_t type_count = 0;
+    size_t type_cap = 0;
+
     OpDecl **ops = NULL;
     size_t op_count = 0;
     size_t op_cap = 0;
@@ -1098,6 +1235,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                 enums = (EnumDecl **)realloc(enums, enum_cap * sizeof(EnumDecl *));
             }
             enums[enum_count++] = decl;
+        } else if (check(&p, TOKEN_TYPE)) {
+            TypeDecl *decl = parse_type_decl(&p);
+            if (type_count == type_cap) {
+                type_cap = (type_cap == 0) ? 4 : type_cap * 2;
+                types = (TypeDecl **)realloc(types, type_cap * sizeof(TypeDecl *));
+            }
+            types[type_count++] = decl;
         } else if (check(&p, TOKEN_OP)) {
             OpDecl *decl = parse_op_decl(&p);
             if (op_count == op_cap) {
@@ -1106,7 +1250,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             }
             ops[op_count++] = decl;
         } else {
-            parser_error(&p, peek(&p), "Déclaration 'op' ou 'enum' attendue au niveau global");
+            parser_error(&p, peek(&p), "Déclaration 'op', 'type' ou 'enum' attendue au niveau global");
             advance(&p);
         }
         skip_newlines(&p);
@@ -1119,6 +1263,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
         memcpy(program->enums, enums, enum_count * sizeof(EnumDecl *));
     }
     free(enums);
+
+    program->type_count = type_count;
+    if (type_count > 0) {
+        program->types = (TypeDecl **)arena_alloc(arena, type_count * sizeof(TypeDecl *));
+        memcpy(program->types, types, type_count * sizeof(TypeDecl *));
+    }
+    free(types);
 
     program->op_count = op_count;
     if (op_count > 0) {

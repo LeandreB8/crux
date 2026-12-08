@@ -36,7 +36,8 @@ typedef enum {
     STYPE_POINTER,      // *T (inner pointe vers T)
     STYPE_OPTIONAL,     // ?T (inner pointe vers T)
     STYPE_FALLIBLE,     // !T (inner pointe vers T)
-    STYPE_ENUM          // Type énumération nommé (ex: State)
+    STYPE_ENUM,         // Type énumération nommé (ex: State)
+    STYPE_STRUCT        // Type struct/classe nommé (ex: Player)
 } SemaTypeKind;
 
 // Type résolu récursif (ex: *i32 -> { STYPE_POINTER, inner: STYPE_I32 }).
@@ -85,6 +86,7 @@ typedef enum {
     EXPR_CHAR,
     EXPR_BOOL,
     EXPR_NONE,
+    EXPR_SELF,      // self (référence à l'instance courante dans une méthode/constructeur)
     EXPR_IDENT,
     EXPR_UNARY,     // -x, !flag, *ptr, &x
     EXPR_BINARY,    // a + b, x == 42, a && b
@@ -230,7 +232,7 @@ struct Stmt {
 };
 
 // =========================================================================
-// Déclarations au niveau fichier (`enum`, `op`) et Programme complet
+// Déclarations au niveau fichier (`enum`, `type`, `op`) et Programme complet
 // =========================================================================
 
 typedef struct {
@@ -256,9 +258,51 @@ typedef struct {
     int col;
 } OpDecl;
 
+// Attribut d'un `type` : `[+|-] [static] var|const Type nom [= expr]`
+typedef struct {
+    bool is_public;
+    bool is_static;
+    bool is_const;
+    TypeExpr *type;
+    Token name;
+    Expr *default_init; // NULL si pas de valeur par défaut
+    int line;
+    int col;
+} FieldDecl;
+
+// Méthode d'un `type` : `[+|-] [static] op TypeRetour nom(...) { ... }`
+typedef struct {
+    bool is_public;
+    bool is_static;
+    OpDecl op;
+} MethodDecl;
+
+// Constructeur d'un `type` : `Nom(Type p1, ...) { ... }`
+typedef struct {
+    Param *params;
+    size_t param_count;
+    Stmt *body;
+    int line;
+    int col;
+} CtorDecl;
+
+// Déclaration d'une classe/struct : `type Nom { ... }`
+typedef struct {
+    Token name;
+    FieldDecl *fields;
+    size_t field_count;
+    CtorDecl *ctor; // NULL si pas de constructeur explicite
+    MethodDecl *methods;
+    size_t method_count;
+    int line;
+    int col;
+} TypeDecl;
+
 typedef struct {
     EnumDecl **enums;
     size_t enum_count;
+    TypeDecl **types;
+    size_t type_count;
     OpDecl **ops;
     size_t op_count;
 } Program;

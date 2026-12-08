@@ -482,4 +482,214 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette un ?i32 non déballé dans une interpolation"
 
+# 28. Phase 3.1 : POO (`type`, visibilité +/-, constructeur, méthodes, self., *Type, to_s()) end-to-end
+cat > "$tmp_file" << 'EOF'
+type Player {
+    +const String name
+    -var i32 hp = 100
+
+    Player(String name, i32 hp) {
+        self.name = name
+        self.hp = hp
+    }
+
+    -op void clamp_hp() {
+        if (self.hp < 0) {
+            self.hp = 0
+        }
+    }
+
+    +op void hit(i32 dmg) {
+        self.hp -= dmg
+        self.clamp_hp()
+    }
+
+    +op String to_s() {
+        return "{self.name} ({self.hp} HP)"
+    }
+}
+
+op void heal_ptr(*Player p) {
+    p.hit(-10)
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var Player p = Player("Alex", 50)
+        p.hit(30)
+        heal_ptr(&p)
+        print("{p.name} -> {p}\n")
+    }
+    return 0
+}
+EOF
+run_oop=$(./crux run "$tmp_file")
+if [[ "$run_oop" != "Alex -> Alex (30 HP)" ]]; then
+    echo "FAIL: sortie inattendue pour POO (type) : '$run_oop'"
+    exit 1
+fi
+echo "PASS: crux run POO (type, +/-, ctor, self., *Type, to_s()) -> '$run_oop'"
+
+# 29. Phase 3.1 : accès à un attribut privé depuis l'extérieur doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Secret {
+    -var i32 code = 42
+}
+op i32 main(List<String> args) {
+    var Secret s = Secret()
+    var i32 x = s.code
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter l'accès à un attribut privé"
+    exit 1
+fi
+echo "PASS: sema rejette l'accès à un attribut privé"
+
+# 30. Phase 3.1 : modification d'un attribut +const depuis l'extérieur doit être rejetée
+cat > "$tmp_file" << 'EOF'
+type User {
+    +const String name = "Alice"
+}
+op i32 main(List<String> args) {
+    var User u = User()
+    u.name = "Bob"
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter la modification d'un attribut +const"
+    exit 1
+fi
+echo "PASS: sema rejette la modification d'un attribut +const"
+
+# 31. Phase 3.1 : appel d'une méthode privée depuis l'extérieur doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Box {
+    -op i32 secret() { return 1 }
+}
+op i32 main(List<String> args) {
+    var Box b = Box()
+    var i32 x = b.secret()
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter l'appel d'une méthode privée"
+    exit 1
+fi
+echo "PASS: sema rejette l'appel d'une méthode privée"
+
+# 32. Phase 3.1 : interpolation sur un type sans to_s() doit être rejetée
+cat > "$tmp_file" << 'EOF'
+type Empty {
+    +var i32 x = 0
+}
+op i32 main(List<String> args) {
+    var Empty e = Empty()
+    print("{e}\n")
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter l'interpolation d'un type sans to_s()"
+    exit 1
+fi
+echo "PASS: sema rejette l'interpolation d'un type sans to_s()"
+
+# 33. Phase 3.2 : static (attributs/méthodes de classe) + introspection compile-time end-to-end
+cat > "$tmp_file" << 'EOF'
+type Player {
+    +static const i32 MAX_HP = 100
+    -static var i32 count = 0
+    +const String name
+    -var i32 hp
+
+    Player(String name, i32 hp) {
+        self.name = name
+        self.hp = hp
+        Player.count += 1
+    }
+
+    +static op Player guest() {
+        return Player("Invite", Player.MAX_HP)
+    }
+
+    +static op i32 total() {
+        return Player.count
+    }
+
+    +op String to_s() {
+        return "{self.name}:{self.hp}"
+    }
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var Player p1 = Player.guest()
+        var Player p2 = Player("Lea", 80)
+        print("{p1}|{p2}|n={Player.total()}|{p1.type_name()}|fc={Player.field_count()}|f=[{Player.fields()}]|m=[{p1.methods()}]\n")
+    }
+    return 0
+}
+EOF
+run_static=$(./crux run "$tmp_file")
+if [[ "$run_static" != "Invite:100|Lea:80|n=2|Player|fc=2|f=[name, hp]|m=[guest, total, to_s]" ]]; then
+    echo "FAIL: sortie inattendue pour static+introspection : '$run_static'"
+    exit 1
+fi
+echo "PASS: crux run static + introspection -> '$run_static'"
+
+# 34. Phase 3.2 : self interdit dans une méthode static
+cat > "$tmp_file" << 'EOF'
+type A {
+    +var i32 x = 1
+    +static op i32 bad() {
+        return self.x
+    }
+}
+op i32 main(List<String> args) {
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter self dans une méthode static"
+    exit 1
+fi
+echo "PASS: sema rejette self dans une méthode static"
+
+# 35. Phase 3.2 : accès à un attribut -static privé depuis l'extérieur doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Counter {
+    -static var i32 n = 0
+}
+op i32 main(List<String> args) {
+    var i32 x = Counter.n
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter l'accès à un attribut -static privé"
+    exit 1
+fi
+echo "PASS: sema rejette l'accès à un attribut -static privé"
+
+# 36. Phase 3.2 : appel d'une méthode static sur une instance doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Tool {
+    +static op i32 ping() { return 1 }
+}
+op i32 main(List<String> args) {
+    var Tool t = Tool()
+    var i32 x = t.ping()
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter l'appel d'une méthode static sur une instance"
+    exit 1
+fi
+echo "PASS: sema rejette l'appel d'une méthode static sur une instance"
+
 echo "=== Tous les tests sont passés ==="

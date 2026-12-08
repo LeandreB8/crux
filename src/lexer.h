@@ -30,6 +30,7 @@ typedef enum {
     TOKEN_IMPORT,
     TOKEN_EXTERN,
     TOKEN_MEM,
+    TOKEN_STATIC,
 
     // Mots-clés de contrôle
     TOKEN_IF,
