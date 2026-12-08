@@ -571,7 +571,11 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     }
 
     if (op == TOKEN_LT || op == TOKEN_LT_EQ || op == TOKEN_GT || op == TOKEN_GT_EQ) {
-        if (!is_numeric(common)) {
+        if (op == TOKEN_PLUS && common->kind == STYPE_STRING) {
+        return common;
+    }
+
+    if (!is_numeric(common)) {
             sema_error(s, expr->line, expr->col,
                        "comparaison autorisée uniquement sur des types numériques");
             return make_simple_type(s->arena, STYPE_ERROR);
@@ -585,6 +589,10 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
                        "l'opérateur '%' est autorisé uniquement sur des entiers");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
+        return common;
+    }
+
+    if (op == TOKEN_PLUS && common->kind == STYPE_STRING) {
         return common;
     }
 
@@ -804,8 +812,50 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     break;
                 }
             }
+            SemaType *obj_type = check_expr(s, obj);
+            if (is_error_type(obj_type)) {
+                break;
+            }
+            if (obj_type->kind == STYPE_STRING) {
+                if (slice_eq_cstr(mem.start, mem.length, "len")) {
+                    result = make_simple_type(s->arena, STYPE_U64);
+                    break;
+                }
+                char buf[256];
+                snprintf(buf, sizeof(buf), "propriété '%.*s' inconnue sur String",
+                         (int)mem.length, mem.start);
+                sema_error(s, mem.line, mem.col, buf);
+                break;
+            }
             sema_error(s, expr->line, expr->col,
-                       "accès membre '.' uniquement supporté sur les énumérations pour le moment");
+                       "accès membre '.' uniquement supporté sur les énumérations et String.len");
+            break;
+        }
+
+        case EXPR_INTERP: {
+            for (size_t i = 0; i < expr->as.interp.part_count; i++) {
+                Expr *part = expr->as.interp.parts[i];
+                SemaType *pt = check_expr(s, part);
+                if (is_error_type(pt)) {
+                    continue;
+                }
+                bool printable =
+                    pt->kind == STYPE_STRING ||
+                    pt->kind == STYPE_ERROR_VAL ||
+                    pt->kind == STYPE_BOOL ||
+                    pt->kind == STYPE_CHAR ||
+                    pt->kind == STYPE_POINTER ||
+                    pt->kind == STYPE_ENUM ||
+                    is_numeric(pt);
+                if (!printable) {
+                    char p_s[64], buf[256];
+                    sema_type_format(pt, p_s, sizeof(p_s));
+                    snprintf(buf, sizeof(buf),
+                             "type '%s' non affichable dans une interpolation '{...}'", p_s);
+                    sema_error(s, part->line, part->col, buf);
+                }
+            }
+            result = make_simple_type(s->arena, STYPE_STRING);
             break;
         }
     }
@@ -1065,6 +1115,10 @@ static void check_stmt(Sema *s, Stmt *stmt) {
     switch (stmt->kind) {
         case STMT_BLOCK:
             check_block(s, stmt, true);
+            break;
+
+        case STMT_MEM:
+            check_block(s, stmt->as.mem_stmt.body, true);
             break;
 
         case STMT_VAR_DECL: {

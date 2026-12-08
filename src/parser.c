@@ -104,6 +104,7 @@ static TypeExpr *parse_type(Parser *p);
 static Expr *parse_expr(Parser *p);
 static Stmt *parse_stmt(Parser *p);
 static Stmt *parse_block(Parser *p);
+static Token *tokenize_all(const char *filename, const char *source, size_t *out_count, bool *had_error);
 
 // =========================================================================
 // Parsing des Types (ex: i32, *i32, ?*Player, !String, List<String>)
@@ -194,6 +195,178 @@ static Expr *new_expr(Parser *p, ExprKind kind, Token tok) {
     return e;
 }
 
+// Crée un nœud EXPR_STRING synthétique pour un segment de texte littéral (avec guillemets).
+static Expr *make_string_chunk(Parser *p, const char *start, size_t len, Token origin) {
+    // Copie le texte entouré de '"' et dé-échappe \{ et \} pour éviter les warnings C
+    char *buf = (char *)arena_alloc(p->arena, len + 3);
+    size_t out = 0;
+    buf[out++] = '"';
+    for (size_t i = 0; i < len; i++) {
+        if (start[i] == '\\' && i + 1 < len && (start[i + 1] == '{' || start[i + 1] == '}')) {
+            buf[out++] = start[i + 1];
+            i++;
+        } else {
+            buf[out++] = start[i];
+        }
+    }
+    buf[out++] = '"';
+    buf[out] = '\0';
+
+    Token chunk_tok;
+    chunk_tok.kind = TOKEN_STRING_LIT;
+    chunk_tok.start = buf;
+    chunk_tok.length = out;
+    chunk_tok.line = origin.line;
+    chunk_tok.col = origin.col;
+
+    Expr *e = new_expr(p, EXPR_STRING, origin);
+    e->as.literal.token = chunk_tok;
+    return e;
+}
+
+// Parse un littéral chaîne, en découpant les interpolations `{expr}` en nœud EXPR_INTERP.
+static Expr *parse_string_expr(Parser *p, Token tok) {
+    const char *cur = tok.start + 1;
+    const char *end = tok.start + tok.length - 1;
+
+    // Vérification rapide : y a-t-il au moins un '{' non échappé ?
+    bool has_interp = false;
+    bool has_escaped_brace = false;
+    for (const char *s = cur; s < end; s++) {
+        if (*s == '\\' && s + 1 < end) {
+            if (s[1] == '{' || s[1] == '}') {
+                has_escaped_brace = true;
+            }
+            s++;
+            continue;
+        }
+        if (*s == '{') {
+            has_interp = true;
+            break;
+        }
+    }
+
+    if (!has_interp) {
+        if (has_escaped_brace) {
+            return make_string_chunk(p, cur, (size_t)(end - cur), tok);
+        }
+        Expr *e = new_expr(p, EXPR_STRING, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+
+    Expr **parts = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+    const char *chunk_start = cur;
+
+    while (cur < end) {
+        if (*cur == '\\' && cur + 1 < end) {
+            cur += 2;
+            continue;
+        }
+        if (*cur == '{') {
+            if (cur > chunk_start) {
+                if (count == cap) {
+                    cap = (cap == 0) ? 4 : cap * 2;
+                    parts = (Expr **)realloc(parts, cap * sizeof(Expr *));
+                }
+                parts[count++] = make_string_chunk(p, chunk_start, (size_t)(cur - chunk_start), tok);
+            }
+
+            cur++; // saute '{'
+            const char *expr_start = cur;
+            int depth = 1;
+            bool in_str = false;
+            while (cur < end && depth > 0) {
+                if (*cur == '\\' && cur + 1 < end) {
+                    cur += 2;
+                    continue;
+                }
+                if (*cur == '"') {
+                    in_str = !in_str;
+                } else if (!in_str) {
+                    if (*cur == '{') depth++;
+                    else if (*cur == '}') depth--;
+                }
+                if (depth > 0) {
+                    cur++;
+                }
+            }
+
+            if (depth != 0) {
+                parser_error(p, tok, "Interpolation '{...}' non refermée par '}' dans la chaîne");
+                break;
+            }
+
+            size_t expr_len = (size_t)(cur - expr_start);
+            if (expr_len == 0) {
+                parser_error(p, tok, "Interpolation vide '{}' interdite dans une chaîne");
+            } else {
+                // Copie la sous-expression dans l'arène pour que ses tokens restent valides
+                char *sub_src = (char *)arena_alloc(p->arena, expr_len + 1);
+                memcpy(sub_src, expr_start, expr_len);
+                sub_src[expr_len] = '\0';
+
+                bool sub_err = false;
+                size_t sub_count = 0;
+                Token *sub_tokens = tokenize_all(p->filename, sub_src, &sub_count, &sub_err);
+                for (size_t t = 0; t < sub_count; t++) {
+                    sub_tokens[t].line = tok.line;
+                    sub_tokens[t].col = tok.col;
+                }
+
+                Parser sub;
+                sub.filename = p->filename;
+                sub.tokens = sub_tokens;
+                sub.count = sub_count;
+                sub.pos = 0;
+                sub.arena = p->arena;
+                sub.had_error = sub_err;
+
+                Expr *sub_expr = parse_expr(&sub);
+                if (!check(&sub, TOKEN_EOF)) {
+                    parser_error(&sub, peek(&sub), "Fin d'expression attendue dans l'interpolation '{...}'");
+                }
+                if (sub.had_error) {
+                    p->had_error = true;
+                }
+                free(sub_tokens);
+
+                if (sub_expr != NULL) {
+                    if (count == cap) {
+                        cap = (cap == 0) ? 4 : cap * 2;
+                        parts = (Expr **)realloc(parts, cap * sizeof(Expr *));
+                    }
+                    parts[count++] = sub_expr;
+                }
+            }
+
+            cur++; // saute '}'
+            chunk_start = cur;
+            continue;
+        }
+        cur++;
+    }
+
+    if (cur > chunk_start) {
+        if (count == cap) {
+            cap = (cap == 0) ? 4 : cap * 2;
+            parts = (Expr **)realloc(parts, cap * sizeof(Expr *));
+        }
+        parts[count++] = make_string_chunk(p, chunk_start, (size_t)(cur - chunk_start), tok);
+    }
+
+    Expr *interp = new_expr(p, EXPR_INTERP, tok);
+    interp->as.interp.part_count = count;
+    if (count > 0) {
+        interp->as.interp.parts = (Expr **)arena_alloc(p->arena, count * sizeof(Expr *));
+        memcpy(interp->as.interp.parts, parts, count * sizeof(Expr *));
+    }
+    free(parts);
+    return interp;
+}
+
 // Analyse une expression primaire : littéraux, identifiants, parenthèses, cast primitif.
 static Expr *parse_primary(Parser *p) {
     Token tok = peek(p);
@@ -212,9 +385,7 @@ static Expr *parse_primary(Parser *p) {
     }
     if (tok.kind == TOKEN_STRING_LIT) {
         advance(p);
-        Expr *e = new_expr(p, EXPR_STRING, tok);
-        e->as.literal.token = tok;
-        return e;
+        return parse_string_expr(p, tok);
     }
     if (tok.kind == TOKEN_CHAR_LIT) {
         advance(p);
@@ -731,6 +902,14 @@ static Stmt *parse_stmt(Parser *p) {
     }
     if (tok.kind == TOKEN_LBRACE) {
         return parse_block(p);
+    }
+    if (tok.kind == TOKEN_MEM) {
+        Token kw = advance(p);
+        skip_newlines(p);
+        Stmt *body = parse_block(p);
+        Stmt *stmt = new_stmt(p, STMT_MEM, kw);
+        stmt->as.mem_stmt.body = body;
+        return stmt;
     }
 
     // Expression ou affectation (`x = expr`, `*ptr = expr`, `x += 1`, etc.)

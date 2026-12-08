@@ -24,9 +24,12 @@ typedef struct CgScope {
 typedef struct {
     const Program *program;
     const TypeExpr *current_return_type;
+    bool in_main;
     FILE *out;
     int indent;
-    int tmp_counter; // Compteur pour les variables temporaires `_crx_res_N`
+    int tmp_counter; // Compteur pour les variables temporaires `_crx_res_N` / `_crx_mem_N`
+    int mem_stack[64];
+    int mem_depth;
     CgScope *scope;
 } Codegen;
 
@@ -69,18 +72,6 @@ static void cg_add_var(Codegen *cg, Token name, SemaTypeKind kind) {
     s->vars[s->count].length = name.length;
     s->vars[s->count].kind = kind;
     s->count++;
-}
-
-// Recherche la catégorie de type d'une variable locale en remontant les portées.
-static SemaTypeKind cg_find_var(const Codegen *cg, const char *name, size_t len) {
-    for (CgScope *s = cg->scope; s != NULL; s = s->parent) {
-        for (size_t i = 0; i < s->count; i++) {
-            if (slice_eq(s->vars[i].name, s->vars[i].length, name, len)) {
-                return s->vars[i].kind;
-            }
-        }
-    }
-    return STYPE_ERROR;
 }
 
 // Recherche une déclaration `op` dans le programme par son nom.
@@ -245,7 +236,7 @@ static void emit_sema_c_type(Codegen *cg, const SemaType *type) {
         case STYPE_U64:    fputs("uint64_t", cg->out); break;
         case STYPE_F32:    fputs("float", cg->out); break;
         case STYPE_F64:    fputs("double", cg->out); break;
-        case STYPE_STRING: fputs("const char *", cg->out); break;
+        case STYPE_STRING: fputs("CrxString", cg->out); break;
         default:           fputs("int32_t", cg->out); break;
     }
 }
@@ -300,7 +291,7 @@ static void emit_c_type(Codegen *cg, const TypeExpr *type) {
         case STYPE_U64:    fputs("uint64_t", cg->out); break;
         case STYPE_F32:    fputs("float", cg->out); break;
         case STYPE_F64:    fputs("double", cg->out); break;
-        case STYPE_STRING: fputs("const char *", cg->out); break;
+        case STYPE_STRING: fputs("CrxString", cg->out); break;
         default:           fputs("int32_t", cg->out); break;
     }
 }
@@ -332,6 +323,131 @@ static const char *c_op_str(TokenKind op) {
     }
 }
 
+// Émet le runtime C11 minimal de Crux : CrxArena (mem { ... }) et CrxString (UTF-8).
+static void emit_runtime_helpers(FILE *out) {
+    fputs("// Runtime C11 Crux : Arènes mémoire (CrxArena) & Chaînes UTF-8 (CrxString)\n", out);
+    fputs("typedef struct CrxArenaChunk {\n", out);
+    fputs("    struct CrxArenaChunk *next;\n", out);
+    fputs("    size_t capacity;\n", out);
+    fputs("    size_t used;\n", out);
+    fputs("    unsigned char data[];\n", out);
+    fputs("} CrxArenaChunk;\n\n", out);
+
+    fputs("typedef struct {\n", out);
+    fputs("    CrxArenaChunk *head;\n", out);
+    fputs("} CrxArena;\n\n", out);
+
+    fputs("static CrxArena _crx_global_arena = { NULL };\n", out);
+    fputs("static CrxArena *_crx_active_arena = &_crx_global_arena;\n\n", out);
+
+    fputs("static inline void *crx_arena_alloc(CrxArena *arena, size_t size) {\n", out);
+    fputs("    size_t aligned = (size + 7u) & ~(size_t)7u;\n", out);
+    fputs("    if (aligned == 0) aligned = 8;\n", out);
+    fputs("    CrxArenaChunk *chunk = arena->head;\n", out);
+    fputs("    if (chunk == NULL || chunk->used + aligned > chunk->capacity) {\n", out);
+    fputs("        size_t cap = (aligned > 65536u) ? aligned : 65536u;\n", out);
+    fputs("        chunk = (CrxArenaChunk *)malloc(sizeof(CrxArenaChunk) + cap);\n", out);
+    fputs("        if (chunk == NULL) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("        chunk->next = arena->head;\n", out);
+    fputs("        chunk->capacity = cap;\n", out);
+    fputs("        chunk->used = 0;\n", out);
+    fputs("        arena->head = chunk;\n", out);
+    fputs("    }\n", out);
+    fputs("    void *ptr = chunk->data + chunk->used;\n", out);
+    fputs("    chunk->used += aligned;\n", out);
+    fputs("    return ptr;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline void crx_arena_free(CrxArena *arena) {\n", out);
+    fputs("    CrxArenaChunk *chunk = arena->head;\n", out);
+    fputs("    while (chunk != NULL) {\n", out);
+    fputs("        CrxArenaChunk *next = chunk->next;\n", out);
+    fputs("        free(chunk);\n", out);
+    fputs("        chunk = next;\n", out);
+    fputs("    }\n", out);
+    fputs("    arena->head = NULL;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("typedef struct {\n", out);
+    fputs("    const char *data;\n", out);
+    fputs("    uint64_t len;\n", out);
+    fputs("} CrxString;\n\n", out);
+
+    fputs("static inline CrxString crx_str_lit(const char *s, uint64_t len) {\n", out);
+    fputs("    CrxString r = { s, len };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline bool crx_str_eq(CrxString a, CrxString b) {\n", out);
+    fputs("    return a.len == b.len && (a.len == 0 || memcmp(a.data, b.data, (size_t)a.len) == 0);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_concat(CrxArena *arena, CrxString a, CrxString b) {\n", out);
+    fputs("    uint64_t total = a.len + b.len;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)total + 1u);\n", out);
+    fputs("    if (a.len > 0) memcpy(buf, a.data, (size_t)a.len);\n", out);
+    fputs("    if (b.len > 0) memcpy(buf + a.len, b.data, (size_t)b.len);\n", out);
+    fputs("    buf[total] = '\\0';\n", out);
+    fputs("    CrxString r = { buf, total };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline void crx_print_str(CrxString s) {\n", out);
+    fputs("    if (s.len > 0) fwrite(s.data, 1, (size_t)s.len, stdout);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_from_i64(CrxArena *arena, int64_t v) {\n", out);
+    fputs("    char tmp[32];\n", out);
+    fputs("    int n = snprintf(tmp, sizeof(tmp), \"%\" PRId64, v);\n", out);
+    fputs("    if (n < 0) n = 0;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)n + 1u);\n", out);
+    fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
+    fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_from_u64(CrxArena *arena, uint64_t v) {\n", out);
+    fputs("    char tmp[32];\n", out);
+    fputs("    int n = snprintf(tmp, sizeof(tmp), \"%\" PRIu64, v);\n", out);
+    fputs("    if (n < 0) n = 0;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)n + 1u);\n", out);
+    fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
+    fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_from_f64(CrxArena *arena, double v) {\n", out);
+    fputs("    char tmp[64];\n", out);
+    fputs("    int n = snprintf(tmp, sizeof(tmp), \"%g\", v);\n", out);
+    fputs("    if (n < 0) n = 0;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)n + 1u);\n", out);
+    fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
+    fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_from_bool(bool v) {\n", out);
+    fputs("    return v ? crx_str_lit(\"true\", 4) : crx_str_lit(\"false\", 5);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_from_char(CrxArena *arena, char c) {\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, 2u);\n", out);
+    fputs("    buf[0] = c; buf[1] = '\\0';\n", out);
+    fputs("    CrxString r = { buf, 1 };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_from_ptr(CrxArena *arena, const void *p) {\n", out);
+    fputs("    char tmp[32];\n", out);
+    fputs("    int n = snprintf(tmp, sizeof(tmp), \"%p\", p);\n", out);
+    fputs("    if (n < 0) n = 0;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)n + 1u);\n", out);
+    fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
+    fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+}
+
 // Émet les définitions C11 des types optionnels `CrxOpt_<T>` et de leurs helpers `crx_unwrap_*`.
 static void emit_optional_helpers(FILE *out) {
     static const struct {
@@ -350,7 +466,7 @@ static void emit_optional_helpers(FILE *out) {
         { "u64",    "uint64_t" },
         { "f32",    "float" },
         { "f64",    "double" },
-        { "String", "const char *" },
+        { "String", "CrxString" },
     };
 
     fputs("// Helpers Null-Safety (?T et ?*T)\n", out);
@@ -370,7 +486,7 @@ static void emit_optional_helpers(FILE *out) {
     fputs("\n", out);
 
     fputs("// Helpers gestion d'erreurs sans exceptions (!T et catch)\n", out);
-    fputs("typedef const char *CrxError;\n", out);
+    fputs("typedef CrxString CrxError;\n", out);
     fputs("typedef struct { bool ok; CrxError err; } CrxRes_void;\n", out);
     for (size_t i = 0; i < n; i++) {
         fprintf(out, "typedef struct { bool ok; %s value; CrxError err; } CrxRes_%s;\n",
@@ -380,111 +496,18 @@ static void emit_optional_helpers(FILE *out) {
 }
 
 // =========================================================================
-// Génération de `print("...{var}...")`
+// Génération de `print(...)`
 // =========================================================================
 
-// Émet le `printf(...)` C adapté au type d'une variable interpolée `{var}`.
-static void emit_print_var(Codegen *cg, const char *name, size_t len, SemaTypeKind kind) {
-    emit_indent(cg);
-    switch (kind) {
-        case STYPE_I8:
-            fprintf(cg->out, "printf(\"%%\" PRId8, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_I16:
-            fprintf(cg->out, "printf(\"%%\" PRId16, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_I32:
-            fprintf(cg->out, "printf(\"%%\" PRId32, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_I64:
-            fprintf(cg->out, "printf(\"%%\" PRId64, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_U8:
-            fprintf(cg->out, "printf(\"%%\" PRIu8, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_U16:
-            fprintf(cg->out, "printf(\"%%\" PRIu16, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_U32:
-            fprintf(cg->out, "printf(\"%%\" PRIu32, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_U64:
-            fprintf(cg->out, "printf(\"%%\" PRIu64, %.*s);\n", (int)len, name);
-            break;
-        case STYPE_F32:
-        case STYPE_F64:
-            fprintf(cg->out, "printf(\"%%g\", %.*s);\n", (int)len, name);
-            break;
-        case STYPE_BOOL:
-            fprintf(cg->out, "fputs((%.*s) ? \"true\" : \"false\", stdout);\n", (int)len, name);
-            break;
-        case STYPE_CHAR:
-            fprintf(cg->out, "putchar(%.*s);\n", (int)len, name);
-            break;
-        case STYPE_STRING:
-        case STYPE_ERROR_VAL:
-            fprintf(cg->out, "fputs(%.*s, stdout);\n", (int)len, name);
-            break;
-        case STYPE_POINTER:
-            fprintf(cg->out, "printf(\"%%p\", (const void *)%.*s);\n", (int)len, name);
-            break;
-        default:
-            fprintf(cg->out, "fputs(\"<val>\", stdout);\n");
-            break;
-    }
-}
+static void emit_expr(Codegen *cg, const Expr *expr);
 
-// Traduit un appel `print(...)` en appels `fputs`/`printf` sans `\n` automatique.
+// Traduit un appel `print(expr)` en `crx_print_str(expr)` sans `\n` automatique.
 static void emit_print_call(Codegen *cg, const Expr *call_expr) {
     const Expr *arg = call_expr->as.call.args[0];
-
-    if (arg->kind != EXPR_STRING) {
-        emit_indent(cg);
-        fputs("fputs(", cg->out);
-        if (arg->kind == EXPR_IDENT) {
-            emit_token(cg, arg->as.literal.token);
-        }
-        fputs(", stdout);\n", cg->out);
-        return;
-    }
-
-    Token tok = arg->as.literal.token;
-    const char *p = tok.start + 1;
-    const char *end = tok.start + tok.length - 1;
-    const char *chunk_start = p;
-
-    while (p < end) {
-        if (*p == '\\' && p + 1 < end) {
-            p += 2;
-            continue;
-        }
-        if (*p == '{') {
-            if (p > chunk_start) {
-                emit_indent(cg);
-                fprintf(cg->out, "fputs(\"%.*s\", stdout);\n", (int)(p - chunk_start), chunk_start);
-            }
-            p++;
-            const char *var_start = p;
-            while (p < end && *p != '}') {
-                p++;
-            }
-            size_t var_len = (size_t)(p - var_start);
-            SemaTypeKind var_kind = cg_find_var(cg, var_start, var_len);
-            emit_print_var(cg, var_start, var_len, var_kind);
-
-            if (p < end && *p == '}') {
-                p++;
-            }
-            chunk_start = p;
-            continue;
-        }
-        p++;
-    }
-
-    if (p > chunk_start) {
-        emit_indent(cg);
-        fprintf(cg->out, "fputs(\"%.*s\", stdout);\n", (int)(p - chunk_start), chunk_start);
-    }
+    emit_indent(cg);
+    fputs("crx_print_str(", cg->out);
+    emit_expr(cg, arg);
+    fputs(");\n", cg->out);
 }
 
 // =========================================================================
@@ -538,7 +561,7 @@ static void emit_expr_for_type(Codegen *cg, const Expr *expr, const TypeExpr *ex
             emit_type_suffix(cg, inner);
             fputs("){ .ok = true, .value = (", cg->out);
             emit_expr(cg, expr);
-            fputs("), .err = NULL })", cg->out);
+            fputs("), .err = { \"\", 0 } })", cg->out);
             return;
         }
     }
@@ -578,6 +601,68 @@ static void emit_expr_for_sema_type(Codegen *cg, const Expr *expr, const SemaTyp
     emit_expr(cg, expr);
 }
 
+// Émet une expression quelconque convertie en `CrxString` (pour interpolation `{expr}`).
+static void emit_expr_as_string(Codegen *cg, const Expr *expr) {
+    const SemaType *t = (expr != NULL) ? expr->resolved_type : NULL;
+    if (t == NULL) {
+        fputs("crx_str_lit(\"\", 0)", cg->out);
+        return;
+    }
+    switch (t->kind) {
+        case STYPE_STRING:
+        case STYPE_ERROR_VAL:
+            emit_expr(cg, expr);
+            break;
+        case STYPE_I8:
+        case STYPE_I16:
+        case STYPE_I32:
+        case STYPE_I64:
+        case STYPE_INT_UNTYPED:
+            fputs("crx_str_from_i64(_crx_active_arena, (int64_t)(", cg->out);
+            emit_expr(cg, expr);
+            fputs("))", cg->out);
+            break;
+        case STYPE_U8:
+        case STYPE_U16:
+        case STYPE_U32:
+        case STYPE_U64:
+            fputs("crx_str_from_u64(_crx_active_arena, (uint64_t)(", cg->out);
+            emit_expr(cg, expr);
+            fputs("))", cg->out);
+            break;
+        case STYPE_F32:
+        case STYPE_F64:
+        case STYPE_FLOAT_UNTYPED:
+            fputs("crx_str_from_f64(_crx_active_arena, (double)(", cg->out);
+            emit_expr(cg, expr);
+            fputs("))", cg->out);
+            break;
+        case STYPE_BOOL:
+            fputs("crx_str_from_bool(", cg->out);
+            emit_expr(cg, expr);
+            fputs(")", cg->out);
+            break;
+        case STYPE_CHAR:
+            fputs("crx_str_from_char(_crx_active_arena, ", cg->out);
+            emit_expr(cg, expr);
+            fputs(")", cg->out);
+            break;
+        case STYPE_POINTER:
+            fputs("crx_str_from_ptr(_crx_active_arena, (const void *)(", cg->out);
+            emit_expr(cg, expr);
+            fputs("))", cg->out);
+            break;
+        case STYPE_ENUM:
+            fprintf(cg->out, "crx_enum_%.*s_to_s(", (int)t->name_len, t->name);
+            emit_expr(cg, expr);
+            fputs(")", cg->out);
+            break;
+        default:
+            fputs("crx_str_lit(\"<val>\", 5)", cg->out);
+            break;
+    }
+}
+
 // Émet le code C correspondant à une expression Crux.
 static void emit_expr(Codegen *cg, const Expr *expr) {
     if (expr == NULL) {
@@ -587,11 +672,18 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
     switch (expr->kind) {
         case EXPR_INT:
         case EXPR_FLOAT:
-        case EXPR_STRING:
         case EXPR_CHAR:
         case EXPR_BOOL:
         case EXPR_IDENT:
             emit_token(cg, expr->as.literal.token);
+            break;
+
+        case EXPR_STRING:
+            fputs("crx_str_lit(", cg->out);
+            emit_token(cg, expr->as.literal.token);
+            fputs(", sizeof(", cg->out);
+            emit_token(cg, expr->as.literal.token);
+            fputs(") - 1)", cg->out);
             break;
 
         case EXPR_NONE:
@@ -605,13 +697,41 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             fputs(")", cg->out);
             break;
 
-        case EXPR_BINARY:
+        case EXPR_BINARY: {
+            const SemaType *lt = expr->as.binary.left->resolved_type;
+            if (lt != NULL && lt->kind == STYPE_STRING) {
+                if (expr->as.binary.op == TOKEN_PLUS) {
+                    fputs("crx_str_concat(_crx_active_arena, ", cg->out);
+                    emit_expr(cg, expr->as.binary.left);
+                    fputs(", ", cg->out);
+                    emit_expr(cg, expr->as.binary.right);
+                    fputs(")", cg->out);
+                    break;
+                }
+                if (expr->as.binary.op == TOKEN_EQ_EQ) {
+                    fputs("crx_str_eq(", cg->out);
+                    emit_expr(cg, expr->as.binary.left);
+                    fputs(", ", cg->out);
+                    emit_expr(cg, expr->as.binary.right);
+                    fputs(")", cg->out);
+                    break;
+                }
+                if (expr->as.binary.op == TOKEN_BANG_EQ) {
+                    fputs("(!crx_str_eq(", cg->out);
+                    emit_expr(cg, expr->as.binary.left);
+                    fputs(", ", cg->out);
+                    emit_expr(cg, expr->as.binary.right);
+                    fputs("))", cg->out);
+                    break;
+                }
+            }
             fputs("(", cg->out);
             emit_expr(cg, expr->as.binary.left);
             fprintf(cg->out, " %s ", c_op_str(expr->as.binary.op));
             emit_expr(cg, expr->as.binary.right);
             fputs(")", cg->out);
             break;
+        }
 
         case EXPR_CALL: {
             // `error("msg")` renvoie directement la chaîne CrxError
@@ -683,8 +803,34 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 fprintf(cg->out, "CrxEnum_%.*s_%.*s",
                         (int)expr->resolved_type->name_len, expr->resolved_type->name,
                         (int)expr->as.member.member.length, expr->as.member.member.start);
+            } else if (expr->as.member.object != NULL &&
+                       expr->as.member.object->resolved_type != NULL &&
+                       expr->as.member.object->resolved_type->kind == STYPE_STRING) {
+                fputs("((", cg->out);
+                emit_expr(cg, expr->as.member.object);
+                fputs(").len)", cg->out);
             }
             break;
+
+        case EXPR_INTERP: {
+            size_t n = expr->as.interp.part_count;
+            if (n == 0) {
+                fputs("crx_str_lit(\"\", 0)", cg->out);
+            } else if (n == 1) {
+                emit_expr_as_string(cg, expr->as.interp.parts[0]);
+            } else {
+                for (size_t i = 0; i + 1 < n; i++) {
+                    fputs("crx_str_concat(_crx_active_arena, ", cg->out);
+                }
+                emit_expr_as_string(cg, expr->as.interp.parts[0]);
+                for (size_t i = 1; i < n; i++) {
+                    fputs(", ", cg->out);
+                    emit_expr_as_string(cg, expr->as.interp.parts[i]);
+                    fputs(")", cg->out);
+                }
+            }
+            break;
+        }
     }
 }
 
@@ -759,6 +905,42 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             emit_indent(cg);
             emit_block(cg, stmt, true);
             break;
+
+        case STMT_MEM: {
+            int mem_id = cg->tmp_counter++;
+            emit_indent(cg);
+            fputs("{\n", cg->out);
+            cg->indent++;
+            cg_push_scope(cg);
+
+            emit_indent(cg);
+            fprintf(cg->out, "CrxArena _crx_mem_%d = { NULL };\n", mem_id);
+            emit_indent(cg);
+            fprintf(cg->out, "CrxArena *_crx_prev_%d = _crx_active_arena;\n", mem_id);
+            emit_indent(cg);
+            fprintf(cg->out, "_crx_active_arena = &_crx_mem_%d;\n", mem_id);
+
+            if (cg->mem_depth < 64) {
+                cg->mem_stack[cg->mem_depth++] = mem_id;
+            }
+            for (size_t i = 0; i < stmt->as.mem_stmt.body->as.block.count; i++) {
+                emit_stmt(cg, stmt->as.mem_stmt.body->as.block.stmts[i]);
+            }
+            if (cg->mem_depth > 0) {
+                cg->mem_depth--;
+            }
+
+            emit_indent(cg);
+            fprintf(cg->out, "_crx_active_arena = _crx_prev_%d;\n", mem_id);
+            emit_indent(cg);
+            fprintf(cg->out, "crx_arena_free(&_crx_mem_%d);\n", mem_id);
+
+            cg_pop_scope(cg);
+            cg->indent--;
+            emit_indent(cg);
+            fputs("}\n", cg->out);
+            break;
+        }
 
         case STMT_VAR_DECL: {
             int catch_id = -1;
@@ -893,7 +1075,55 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             emit_block(cg, stmt->as.for_inf.body, true);
             break;
 
-        case STMT_RETURN:
+        case STMT_RETURN: {
+            if (cg->mem_depth > 0 || cg->in_main) {
+                // Évalue d'abord la valeur de retour avant de libérer les arènes `mem` locales
+                if (stmt->as.return_stmt.value != NULL) {
+                    int ret_id = cg->tmp_counter++;
+                    emit_indent(cg);
+                    if (cg->in_main) {
+                        fputs("int", cg->out);
+                    } else {
+                        emit_c_type(cg, cg->current_return_type);
+                    }
+                    fprintf(cg->out, " _crx_ret_%d = ", ret_id);
+                    emit_expr_for_type(cg, stmt->as.return_stmt.value, cg->current_return_type);
+                    fputs(";\n", cg->out);
+                    for (int m = cg->mem_depth - 1; m >= 0; m--) {
+                        int mid = cg->mem_stack[m];
+                        emit_indent(cg);
+                        fprintf(cg->out, "_crx_active_arena = _crx_prev_%d;\n", mid);
+                        emit_indent(cg);
+                        fprintf(cg->out, "crx_arena_free(&_crx_mem_%d);\n", mid);
+                    }
+                    if (cg->in_main) {
+                        emit_indent(cg);
+                        fputs("crx_arena_free(&_crx_global_arena);\n", cg->out);
+                    }
+                    emit_indent(cg);
+                    fprintf(cg->out, "return _crx_ret_%d;\n", ret_id);
+                } else {
+                    for (int m = cg->mem_depth - 1; m >= 0; m--) {
+                        int mid = cg->mem_stack[m];
+                        emit_indent(cg);
+                        fprintf(cg->out, "_crx_active_arena = _crx_prev_%d;\n", mid);
+                        emit_indent(cg);
+                        fprintf(cg->out, "crx_arena_free(&_crx_mem_%d);\n", mid);
+                    }
+                    if (cg->in_main) {
+                        emit_indent(cg);
+                        fputs("crx_arena_free(&_crx_global_arena);\n", cg->out);
+                    }
+                    emit_indent(cg);
+                    if (cg->current_return_type != NULL &&
+                        cg->current_return_type->kind == TYPE_FALLIBLE) {
+                        fputs("return ((CrxRes_void){ .ok = true, .err = { \"\", 0 } });\n", cg->out);
+                    } else {
+                        fputs("return;\n", cg->out);
+                    }
+                }
+                break;
+            }
             emit_indent(cg);
             fputs("return", cg->out);
             if (stmt->as.return_stmt.value != NULL) {
@@ -901,10 +1131,11 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
                 emit_expr_for_type(cg, stmt->as.return_stmt.value, cg->current_return_type);
             } else if (cg->current_return_type != NULL &&
                        cg->current_return_type->kind == TYPE_FALLIBLE) {
-                fputs(" ((CrxRes_void){ .ok = true, .err = NULL })", cg->out);
+                fputs(" ((CrxRes_void){ .ok = true, .err = { \"\", 0 } })", cg->out);
             }
             fputs(";\n", cg->out);
             break;
+        }
 
         case STMT_BREAK:
             emit_indent(cg);
@@ -1000,9 +1231,23 @@ static void emit_enum_decls(FILE *out, const Program *program) {
                 (int)en->name.length, en->name.start,
                 (int)en->name.length, en->name.start);
         fprintf(out,
-                "typedef struct { bool ok; CrxEnum_%.*s value; CrxError err; } CrxRes_Enum_%.*s;\n\n",
+                "typedef struct { bool ok; CrxEnum_%.*s value; CrxError err; } CrxRes_Enum_%.*s;\n",
                 (int)en->name.length, en->name.start,
                 (int)en->name.length, en->name.start);
+        fprintf(out,
+                "static inline CrxString crx_enum_%.*s_to_s(CrxEnum_%.*s v) {\n"
+                "    switch (v) {\n",
+                (int)en->name.length, en->name.start,
+                (int)en->name.length, en->name.start);
+        for (size_t v = 0; v < en->variant_count; v++) {
+            fprintf(out,
+                    "        case CrxEnum_%.*s_%.*s: return crx_str_lit(\"%.*s\", %zu);\n",
+                    (int)en->name.length, en->name.start,
+                    (int)en->variants[v].length, en->variants[v].start,
+                    (int)en->variants[v].length, en->variants[v].start,
+                    en->variants[v].length);
+        }
+        fputs("        default: return crx_str_lit(\"?\", 1);\n    }\n}\n\n", out);
     }
 }
 
@@ -1011,9 +1256,11 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     Codegen cg;
     cg.program = program;
     cg.current_return_type = NULL;
+    cg.in_main = false;
     cg.out = out;
     cg.indent = 0;
     cg.tmp_counter = 0;
+    cg.mem_depth = 0;
     cg.scope = NULL;
 
     fputs("// Code C11 généré automatiquement par le compilateur Crux\n", out);
@@ -1021,8 +1268,11 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     fputs("#include <stdbool.h>\n", out);
     fputs("#include <stddef.h>\n", out);
     fputs("#include <stdint.h>\n", out);
-    fputs("#include <stdio.h>\n\n", out);
+    fputs("#include <stdio.h>\n", out);
+    fputs("#include <stdlib.h>\n", out);
+    fputs("#include <string.h>\n\n", out);
 
+    emit_runtime_helpers(out);
     emit_optional_helpers(out);
     emit_enum_decls(out, program);
 
@@ -1039,17 +1289,21 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     for (size_t i = 0; i < program->op_count; i++) {
         const OpDecl *op = program->ops[i];
         cg.current_return_type = op->return_type;
+        cg.in_main = is_main_op(op);
+        cg.mem_depth = 0;
         emit_op_signature(&cg, op);
         fputs(" {\n", out);
 
         cg.indent = 1;
         cg_push_scope(&cg);
 
-        if (is_main_op(op)) {
+        if (cg.in_main) {
             emit_indent(&cg);
             fputs("(void)argc;\n", out);
             emit_indent(&cg);
             fputs("(void)argv;\n", out);
+            emit_indent(&cg);
+            fputs("(void)_crx_active_arena;\n", out);
         } else {
             for (size_t p = 0; p < op->param_count; p++) {
                 cg_add_var(&cg, op->params[p].name, type_expr_kind(op->params[p].type));

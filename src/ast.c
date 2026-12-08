@@ -133,6 +133,12 @@ static void print_expr(const Expr *expr, int indent) {
             printf(")\n");
             print_expr(expr->as.member.object, indent + 1);
             break;
+        case EXPR_INTERP:
+            printf("Interp (%zu parts)\n", expr->as.interp.part_count);
+            for (size_t i = 0; i < expr->as.interp.part_count; i++) {
+                print_expr(expr->as.interp.parts[i], indent + 1);
+            }
+            break;
     }
 }
 
@@ -149,6 +155,11 @@ static void print_stmt(const Stmt *stmt, int indent) {
             for (size_t i = 0; i < stmt->as.block.count; i++) {
                 print_stmt(stmt->as.block.stmts[i], indent + 1);
             }
+            break;
+
+        case STMT_MEM:
+            printf("Mem\n");
+            print_stmt(stmt->as.mem_stmt.body, indent + 1);
             break;
 
         case STMT_VAR_DECL:

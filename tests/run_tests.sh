@@ -390,4 +390,96 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette un case en double dans switch"
 
+# 23. Phase 2.5 (Étape A) : CrxArena (mem { ... }) + CrxString (.len, +, ==, !=) end-to-end
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var String a = "Crux"
+    var String b = "Lang"
+    mem {
+        var String full = a + "-" + b
+        var bool same = full == "Crux-Lang"
+        var bool diff = full != "Autre"
+        var u64 n = full.len
+        mem {
+            var String inner = full + "!"
+            print(inner)
+        }
+        print(" len={n} eq={same} neq={diff}\n")
+    }
+    return 0
+}
+EOF
+run_mem=$(./crux run "$tmp_file")
+if [[ "$run_mem" != "Crux-Lang! len=9 eq=true neq=true" ]]; then
+    echo "FAIL: sortie inattendue pour mem+String : '$run_mem'"
+    exit 1
+fi
+echo "PASS: crux run CrxArena (mem imbriqué) + CrxString (.len, +, ==, !=) -> '$run_mem'"
+
+# 24. Phase 2.5 : propriété inconnue sur String doit être rejetée
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var String s = "hello"
+    var u64 n = s.size
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter s.size sur String"
+    exit 1
+fi
+echo "PASS: sema rejette une propriété inconnue sur String"
+
+# 25. Phase 2.5 (Étape B) : Interpolation complète `{expr}` dans toute String (calcul, appel, .len, enum)
+cat > "$tmp_file" << 'EOF'
+enum State { Idle, Running }
+
+op i32 triple(i32 x) {
+    return x * 3
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var i32 a = 4
+        var State st = State.Running
+        var String msg = "val={triple(a) + 2} state={st}"
+        print("{msg} (len={msg.len})\n")
+    }
+    return 0
+}
+EOF
+run_interp=$(./crux run "$tmp_file")
+if [[ "$run_interp" != "val=14 state=Running (len=20)" ]]; then
+    echo "FAIL: sortie inattendue pour interpolation : '$run_interp'"
+    exit 1
+fi
+echo "PASS: crux run interpolation complète ({expr}, appel, enum, .len) -> '$run_interp'"
+
+# 26. Phase 2.5 : Sema doit rejeter une variable inconnue dans `{...}`
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var String s = "bonjour {inconnue}"
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter {inconnue} dans une interpolation"
+    exit 1
+fi
+echo "PASS: sema rejette une variable inconnue dans une interpolation"
+
+# 27. Phase 2.5 : Sema doit rejeter un ?i32 non déballé dans `{...}`
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var ?i32 maybe = none
+    var String s = "val={maybe}"
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter ?i32 non déballé dans une interpolation"
+    exit 1
+fi
+echo "PASS: sema rejette un ?i32 non déballé dans une interpolation"
+
 echo "=== Tous les tests sont passés ==="

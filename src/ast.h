@@ -92,7 +92,8 @@ typedef enum {
     EXPR_CAST,      // f64(x), i32(y)
     EXPR_OR_ELSE,   // maybe else 42 (déballage sûr d'un ?T)
     EXPR_CATCH,     // divide(a, b) catch err { ... } (gestion d'erreur !T)
-    EXPR_MEMBER     // State.Idle, p.name (accès membre / variante d'enum)
+    EXPR_MEMBER,    // State.Idle, p.name (accès membre / variante d'enum)
+    EXPR_INTERP     // "Score: {a + b}\n" (chaîne interpolée)
 } ExprKind;
 
 struct Expr {
@@ -126,6 +127,10 @@ struct Expr {
             Expr *object;
             Token member;
         } member;
+        struct {
+            Expr **parts;
+            size_t part_count;
+        } interp;
     } as;
 };
 
@@ -135,6 +140,7 @@ struct Expr {
 
 typedef enum {
     STMT_BLOCK,     // { stmt1; stmt2; ... }
+    STMT_MEM,       // mem { ... } (bloc d'arène mémoire)
     STMT_VAR_DECL,  // var i32 x = 10  /  const f64 PI = 3.14
     STMT_ASSIGN,    // x = 5, x += 1
     STMT_IF,        // if (cond) { ... } else { ... }
@@ -165,6 +171,10 @@ struct Stmt {
             Stmt **stmts;
             size_t count;
         } block;
+
+        struct {
+            Stmt *body; // STMT_BLOCK
+        } mem_stmt;
 
         struct {
             bool is_const;

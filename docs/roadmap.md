@@ -19,7 +19,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Suite de tests end-to-end (`make test`)
 
 ## Phase 2 — v0.2 : Mémoire, Strings & Sûreté
-- [ ] Runtime C : `CrxArena` (bloc `mem { ... }`) et `CrxString` (UTF-8 + interpolation `{expr}`)
+- [x] Runtime C : `CrxArena` (bloc `mem { ... }`) et `CrxString` (UTF-8 + interpolation `{expr}`)
 - [x] Pointeurs explicites (`*T`, `&x`)
 - [x] Null-safety (`?T`, `?*T`, `none`, opérateur `else`)
 - [x] Gestion d'erreurs (`!T`, `catch`)
