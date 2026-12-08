@@ -971,6 +971,42 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     break;
                 }
             }
+            if (lt != NULL && lt->kind == STYPE_STRUCT) {
+                TokenKind op = expr->as.binary.op;
+                if (op == TOKEN_EQ_EQ || op == TOKEN_BANG_EQ ||
+                    op == TOKEN_LT || op == TOKEN_LT_EQ ||
+                    op == TOKEN_GT || op == TOKEN_GT_EQ) {
+                    const TypeDecl *td = cg_find_type(cg, lt->name, lt->name_len);
+                    const TypeDecl *owner = td;
+                    if ((op == TOKEN_EQ_EQ || op == TOKEN_BANG_EQ) &&
+                        cg_find_method_in_hierarchy(cg, td, "eq", 2, &owner) != NULL) {
+                        if (op == TOKEN_BANG_EQ) {
+                            fputs("(!", cg->out);
+                        }
+                        fprintf(cg->out, "crx_method_%.*s_eq((CrxType_%.*s *)(",
+                                (int)owner->name.length, owner->name.start,
+                                (int)owner->name.length, owner->name.start);
+                        emit_self_arg(cg, expr->as.binary.left);
+                        fputs("), ", cg->out);
+                        emit_expr(cg, expr->as.binary.right);
+                        fputs(")", cg->out);
+                        if (op == TOKEN_BANG_EQ) {
+                            fputs(")", cg->out);
+                        }
+                        break;
+                    }
+                    if (cg_find_method_in_hierarchy(cg, td, "cmp", 3, &owner) != NULL) {
+                        fprintf(cg->out, "(crx_method_%.*s_cmp((CrxType_%.*s *)(",
+                                (int)owner->name.length, owner->name.start,
+                                (int)owner->name.length, owner->name.start);
+                        emit_self_arg(cg, expr->as.binary.left);
+                        fputs("), ", cg->out);
+                        emit_expr(cg, expr->as.binary.right);
+                        fprintf(cg->out, ") %s 0)", c_op_str(op));
+                        break;
+                    }
+                }
+            }
             fputs("(", cg->out);
             emit_expr(cg, expr->as.binary.left);
             fprintf(cg->out, " %s ", c_op_str(expr->as.binary.op));

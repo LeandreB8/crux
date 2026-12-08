@@ -29,7 +29,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] `type` : attributs, visibilité (`+`/`-`), constructeur, méthodes, `self.` obligatoire, convention `to_s()`
 - [x] Méthodes/attributs de classe (`static`) + introspection compile-time (`type_name()`, `field_count()`, `fields()`, `methods()`)
 - [x] Héritage simple (`type B : A`)
-- [ ] `mixin` + `use` + mixins standards (`Comparable`, `Equatable`)
+- [x] `mixin` + `use` + mixins standards (`Comparable`, `Equatable`)
 - [ ] `extend` (sur `type` et sur types primitifs comme `i32`)
 - [ ] Collections natives : `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`
 - [ ] I/O de base (`fs.read`, `fs.write`, entrée clavier)
@@ -38,3 +38,8 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [ ] Système de modules (`import`) sans `#include`
 - [ ] Interopérabilité C (`extern "C" { ... }`)
 - [ ] Exemple complet utilisant une lib C externe (ex: SDL ou SQLite)
+
+## Phase 5 — v0.5 : Outillage & Expérience développeur (IDE)
+- [ ] Logo officiel de Crux (SVG/PNG) + icône des fichiers `.crx` dans VS Code
+- [ ] Snippets d'autocomplétion VS Code (`i8..i64`, `u8..u64`, `f32`/`f64`, blocs `op`/`type`/`for`/`switch`/`mem`)
+- [ ] Serveur LSP intégré (`crux lsp`) : diagnostics d'erreurs en temps réel, autocomplétion contextuelle (`p.`), hover (type au survol) et go-to-definition

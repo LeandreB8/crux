@@ -40,6 +40,9 @@ typedef struct {
     EnumDecl **enums;
     size_t enum_count;
     size_t enum_capacity;
+    MixinDecl **mixins;
+    size_t mixin_count;
+    size_t mixin_capacity;
     TypeDecl **types;
     size_t type_count;
     size_t type_capacity;
@@ -351,6 +354,16 @@ static int find_enum_variant(const EnumDecl *en, const char *name, size_t len) {
         }
     }
     return -1;
+}
+
+// Cherche un `mixin` déclaré au niveau du fichier.
+static MixinDecl *find_mixin(Sema *s, const char *name, size_t len) {
+    for (size_t i = 0; i < s->mixin_count; i++) {
+        if (slice_eq(s->mixins[i]->name.start, s->mixins[i]->name.length, name, len)) {
+            return s->mixins[i];
+        }
+    }
+    return NULL;
 }
 
 // Cherche un `type` utilisateur déclaré au niveau du fichier.
@@ -874,17 +887,50 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     }
 
     if (op == TOKEN_EQ_EQ || op == TOKEN_BANG_EQ) {
+        if (common->kind == STYPE_STRUCT) {
+            TypeDecl *td = find_type(s, common->name, common->name_len);
+            bool ok = false;
+            for (TypeDecl *cur = td; cur != NULL; cur = find_parent_type(s, cur)) {
+                if (cur->is_equatable || cur->is_comparable) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) {
+                char buf[256];
+                snprintf(buf, sizeof(buf),
+                         "le type '%.*s' doit inclure 'use Equatable' ou 'use Comparable' pour utiliser == / !=",
+                         (int)common->name_len, common->name);
+                sema_error(s, expr->line, expr->col, buf);
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+        }
         return make_simple_type(s->arena, STYPE_BOOL);
     }
 
     if (op == TOKEN_LT || op == TOKEN_LT_EQ || op == TOKEN_GT || op == TOKEN_GT_EQ) {
-        if (op == TOKEN_PLUS && common->kind == STYPE_STRING) {
-        return common;
-    }
-
-    if (!is_numeric(common)) {
+        if (common->kind == STYPE_STRUCT) {
+            TypeDecl *td = find_type(s, common->name, common->name_len);
+            bool ok = false;
+            for (TypeDecl *cur = td; cur != NULL; cur = find_parent_type(s, cur)) {
+                if (cur->is_comparable) {
+                    ok = true;
+                    break;
+                }
+            }
+            if (!ok) {
+                char buf[256];
+                snprintf(buf, sizeof(buf),
+                         "le type '%.*s' doit inclure 'use Comparable' pour utiliser les opérateurs d'ordre",
+                         (int)common->name_len, common->name);
+                sema_error(s, expr->line, expr->col, buf);
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+            return make_simple_type(s->arena, STYPE_BOOL);
+        }
+        if (!is_numeric(common)) {
             sema_error(s, expr->line, expr->col,
-                       "comparaison autorisée uniquement sur des types numériques");
+                       "comparaison autorisée uniquement sur des types numériques ou Comparable");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return make_simple_type(s->arena, STYPE_BOOL);
@@ -1809,6 +1855,25 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.enums[s.enum_count++] = en;
     }
 
+    // Passe 0a-bis : enregistrer tous les `mixin` déclarés au niveau global
+    for (size_t i = 0; i < program->mixin_count; i++) {
+        MixinDecl *mx = program->mixins[i];
+        if (slice_eq_cstr(mx->name.start, mx->name.length, "Equatable") ||
+            slice_eq_cstr(mx->name.start, mx->name.length, "Comparable") ||
+            find_mixin(&s, mx->name.start, mx->name.length) != NULL) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "mixin '%.*s' déjà défini ou réservé",
+                     (int)mx->name.length, mx->name.start);
+            sema_error(&s, mx->line, mx->col, buf);
+            continue;
+        }
+        if (s.mixin_count == s.mixin_capacity) {
+            s.mixin_capacity = (s.mixin_capacity == 0) ? 4 : s.mixin_capacity * 2;
+            s.mixins = (MixinDecl **)realloc(s.mixins, s.mixin_capacity * sizeof(MixinDecl *));
+        }
+        s.mixins[s.mixin_count++] = mx;
+    }
+
     // Passe 0b : enregistrer tous les `type` utilisateur et vérifier les doublons internes
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
@@ -1853,6 +1918,89 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.types[s.type_count++] = td;
     }
 
+    // Passe 0b-bis : injecter les `use Mixin` dans chaque `type` (et activer Equatable/Comparable)
+    for (size_t i = 0; i < program->type_count; i++) {
+        TypeDecl *td = program->types[i];
+        for (size_t u = 0; u < td->use_count; u++) {
+            Token uname = td->uses[u];
+            if (slice_eq_cstr(uname.start, uname.length, "Equatable")) {
+                td->is_equatable = true;
+                continue;
+            }
+            if (slice_eq_cstr(uname.start, uname.length, "Comparable")) {
+                td->is_comparable = true;
+                td->is_equatable = true;
+                continue;
+            }
+            MixinDecl *mx = find_mixin(&s, uname.start, uname.length);
+            if (mx == NULL) {
+                char buf[256];
+                snprintf(buf, sizeof(buf), "mixin '%.*s' inconnu dans le type '%.*s'",
+                         (int)uname.length, uname.start,
+                         (int)td->name.length, td->name.start);
+                sema_error(&s, uname.line, uname.col, buf);
+                continue;
+            }
+
+            // Injecter les attributs du mixin
+            if (mx->field_count > 0) {
+                size_t new_fc = td->field_count + mx->field_count;
+                FieldDecl *nf = (FieldDecl *)arena_alloc(arena, new_fc * sizeof(FieldDecl));
+                if (td->field_count > 0) {
+                    memcpy(nf, td->fields, td->field_count * sizeof(FieldDecl));
+                }
+                size_t out_fc = td->field_count;
+                for (size_t f = 0; f < mx->field_count; f++) {
+                    bool dup = false;
+                    for (size_t e = 0; e < out_fc; e++) {
+                        if (slice_eq(nf[e].name.start, nf[e].name.length,
+                                     mx->fields[f].name.start, mx->fields[f].name.length)) {
+                            char buf[256];
+                            snprintf(buf, sizeof(buf),
+                                     "conflit d'attribut '%.*s' injecté par le mixin '%.*s' dans '%.*s'",
+                                     (int)mx->fields[f].name.length, mx->fields[f].name.start,
+                                     (int)mx->name.length, mx->name.start,
+                                     (int)td->name.length, td->name.start);
+                            sema_error(&s, uname.line, uname.col, buf);
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        nf[out_fc++] = mx->fields[f];
+                    }
+                }
+                td->fields = nf;
+                td->field_count = out_fc;
+            }
+
+            // Injecter les méthodes du mixin (les méthodes déjà définies dans `td` gardent priorité)
+            if (mx->method_count > 0) {
+                size_t new_mc = td->method_count + mx->method_count;
+                MethodDecl *nm = (MethodDecl *)arena_alloc(arena, new_mc * sizeof(MethodDecl));
+                if (td->method_count > 0) {
+                    memcpy(nm, td->methods, td->method_count * sizeof(MethodDecl));
+                }
+                size_t out_mc = td->method_count;
+                for (size_t m = 0; m < mx->method_count; m++) {
+                    bool already = false;
+                    for (size_t e = 0; e < out_mc; e++) {
+                        if (slice_eq(nm[e].op.name.start, nm[e].op.name.length,
+                                     mx->methods[m].op.name.start, mx->methods[m].op.name.length)) {
+                            already = true;
+                            break;
+                        }
+                    }
+                    if (!already) {
+                        nm[out_mc++] = mx->methods[m];
+                    }
+                }
+                td->methods = nm;
+                td->method_count = out_mc;
+            }
+        }
+    }
+
     // Passe 0c : valider l'héritage simple (`type B : A`) — existence, cycles, doublons d'attributs
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
@@ -1886,6 +2034,49 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                          (int)td->name.length, td->name.start,
                          (int)owner->name.length, owner->name.start);
                 sema_error(&s, td->fields[f].line, td->fields[f].col, buf);
+            }
+        }
+    }
+
+    // Passe 0d : valider les contrats des mixins standards (`Equatable` -> eq, `Comparable` -> cmp)
+    for (size_t i = 0; i < program->type_count; i++) {
+        TypeDecl *td = program->types[i];
+        SemaType *self_st = make_struct_type(arena, td->name.start, td->name.length);
+        if (td->is_comparable) {
+            MethodDecl *cmp_m = find_method_in_hierarchy(&s, td, "cmp", 3, NULL);
+            bool valid = false;
+            if (cmp_m != NULL && cmp_m->is_public && !cmp_m->is_static && cmp_m->op.param_count == 1) {
+                SemaType *rt = resolve_type(&s, cmp_m->op.return_type);
+                SemaType *pt = resolve_type(&s, cmp_m->op.params[0].type);
+                if (rt->kind == STYPE_I32 && types_equal(pt, self_st)) {
+                    valid = true;
+                }
+            }
+            if (!valid) {
+                char buf[256];
+                snprintf(buf, sizeof(buf),
+                         "le type '%.*s' utilise 'Comparable' et doit définir '+op i32 cmp(%.*s other)'",
+                         (int)td->name.length, td->name.start,
+                         (int)td->name.length, td->name.start);
+                sema_error(&s, td->line, td->col, buf);
+            }
+        } else if (td->is_equatable) {
+            MethodDecl *eq_m = find_method_in_hierarchy(&s, td, "eq", 2, NULL);
+            bool valid = false;
+            if (eq_m != NULL && eq_m->is_public && !eq_m->is_static && eq_m->op.param_count == 1) {
+                SemaType *rt = resolve_type(&s, eq_m->op.return_type);
+                SemaType *pt = resolve_type(&s, eq_m->op.params[0].type);
+                if (rt->kind == STYPE_BOOL && types_equal(pt, self_st)) {
+                    valid = true;
+                }
+            }
+            if (!valid) {
+                char buf[256];
+                snprintf(buf, sizeof(buf),
+                         "le type '%.*s' utilise 'Equatable' et doit définir '+op bool eq(%.*s other)'",
+                         (int)td->name.length, td->name.start,
+                         (int)td->name.length, td->name.start);
+                sema_error(&s, td->line, td->col, buf);
             }
         }
     }
@@ -1997,6 +2188,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
     }
     free(s.ops);
     free(s.enums);
+    free(s.mixins);
     free(s.types);
 
     return !s.had_error;

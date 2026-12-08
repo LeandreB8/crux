@@ -789,4 +789,118 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette la redéfinition d'un attribut hérité"
 
+# 41. Phase 3.4 : mixin + use + Comparable + Equatable end-to-end
+cat > "$tmp_file" << 'EOF'
+mixin Damageable {
+    -var i32 hp = 100
+
+    +op i32 get_hp() {
+        return self.hp
+    }
+
+    +op void hit(i32 dmg) {
+        self.hp -= dmg
+    }
+}
+
+type Hero {
+    use Damageable
+    use Comparable
+    +const String name
+
+    Hero(String name, i32 hp) {
+        self.name = name
+        self.hp = hp
+    }
+
+    +op i32 cmp(Hero other) {
+        return self.hp - other.hp
+    }
+}
+
+type Color {
+    use Equatable
+    +var i32 r = 0
+    +var i32 g = 0
+
+    Color(i32 r, i32 g) {
+        self.r = r
+        self.g = g
+    }
+
+    +op bool eq(Color other) {
+        return self.r == other.r && self.g == other.g
+    }
+}
+
+op i32 main(List<String> args) {
+    var Hero a = Hero("A", 80)
+    var Hero b = Hero("B", 100)
+    b.hit(30)
+    var bool gt = a > b
+    var bool neq = a != b
+    var Color c1 = Color(10, 20)
+    var Color c2 = Color(10, 20)
+    var bool ceq = c1 == c2
+    print("hp={b.get_hp()} gt={gt} neq={neq} ceq={ceq}\n")
+    return 0
+}
+EOF
+run_mx=$(./crux run "$tmp_file")
+if [[ "$run_mx" != "hp=70 gt=true neq=true ceq=true" ]]; then
+    echo "FAIL: sortie inattendue pour mixin+Comparable+Equatable : '$run_mx'"
+    exit 1
+fi
+echo "PASS: crux run mixin + use + Comparable + Equatable -> '$run_mx'"
+
+# 42. Phase 3.4 : use Comparable sans méthode cmp() doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Score {
+    use Comparable
+    +var i32 v = 0
+}
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter use Comparable sans cmp()"
+    exit 1
+fi
+echo "PASS: sema rejette use Comparable sans méthode cmp()"
+
+# 43. Phase 3.4 : opérateur '<' sur un type Equatable (non Comparable) doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Color {
+    use Equatable
+    +var i32 r = 0
+    +op bool eq(Color other) { return self.r == other.r }
+}
+op i32 main(List<String> args) {
+    var Color a = Color()
+    var Color b = Color()
+    var bool bad = a < b
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter '<' sur un type Equatable"
+    exit 1
+fi
+echo "PASS: sema rejette '<' sur un type seulement Equatable"
+
+# 44. Phase 3.4 : '==' sur un type sans Equatable/Comparable doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Point { +var i32 x = 0 }
+op i32 main(List<String> args) {
+    var Point a = Point()
+    var Point b = Point()
+    var bool bad = a == b
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter '==' sur un type sans Equatable"
+    exit 1
+fi
+echo "PASS: sema rejette '==' sur un type sans Equatable ni Comparable"
+
 echo "=== Tous les tests sont passés ==="

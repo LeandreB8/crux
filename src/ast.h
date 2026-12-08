@@ -286,11 +286,26 @@ typedef struct {
     int col;
 } CtorDecl;
 
+// Déclaration d'un mixin : `mixin Nom { champs, méthodes }`
+typedef struct {
+    Token name;
+    FieldDecl *fields;
+    size_t field_count;
+    MethodDecl *methods;
+    size_t method_count;
+    int line;
+    int col;
+} MixinDecl;
+
 // Déclaration d'une classe/struct : `type Nom [: Parent] { ... }`
 typedef struct {
     Token name;
     bool has_parent;
     Token parent_name;
+    Token *uses;
+    size_t use_count;
+    bool is_equatable;   // Activé par `use Equatable` ou `use Comparable` (Sema)
+    bool is_comparable;  // Activé par `use Comparable` (Sema)
     FieldDecl *fields;
     size_t field_count;
     CtorDecl *ctor; // NULL si pas de constructeur explicite
@@ -303,6 +318,8 @@ typedef struct {
 typedef struct {
     EnumDecl **enums;
     size_t enum_count;
+    MixinDecl **mixins;
+    size_t mixin_count;
     TypeDecl **types;
     size_t type_count;
     OpDecl **ops;

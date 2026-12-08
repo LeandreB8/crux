@@ -1048,6 +1048,96 @@ static OpDecl *parse_op_decl(Parser *p) {
     return decl;
 }
 
+// Analyse une déclaration de mixin : `mixin Nom { champs, méthodes }`.
+static MixinDecl *parse_mixin_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_MIXIN, "'mixin' attendu");
+    Token name = expect(p, TOKEN_IDENT, "Nom de mixin attendu");
+    skip_newlines(p);
+    expect(p, TOKEN_LBRACE, "'{' attendu après le nom du mixin");
+    skip_newlines(p);
+
+    FieldDecl *fields = NULL;
+    size_t field_count = 0;
+    size_t field_cap = 0;
+
+    MethodDecl *methods = NULL;
+    size_t method_count = 0;
+    size_t method_cap = 0;
+
+    while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        bool is_public = false;
+        if (match(p, TOKEN_PLUS)) {
+            is_public = true;
+        } else if (match(p, TOKEN_MINUS)) {
+            is_public = false;
+        }
+        bool is_static = match(p, TOKEN_STATIC);
+
+        Token member_tok = peek(p);
+        if (member_tok.kind == TOKEN_VAR || member_tok.kind == TOKEN_CONST) {
+            bool is_const = (member_tok.kind == TOKEN_CONST);
+            advance(p);
+            TypeExpr *ftype = parse_type(p);
+            Token fname = expect(p, TOKEN_IDENT, "Nom d'attribut attendu dans 'mixin'");
+            Expr *init = NULL;
+            if (match(p, TOKEN_EQ)) {
+                init = parse_expr(p);
+            }
+            expect_stmt_end(p);
+
+            if (field_count == field_cap) {
+                field_cap = (field_cap == 0) ? 4 : field_cap * 2;
+                fields = (FieldDecl *)realloc(fields, field_cap * sizeof(FieldDecl));
+            }
+            fields[field_count].is_public = is_public;
+            fields[field_count].is_static = is_static;
+            fields[field_count].is_const = is_const;
+            fields[field_count].type = ftype;
+            fields[field_count].name = fname;
+            fields[field_count].default_init = init;
+            fields[field_count].line = member_tok.line;
+            fields[field_count].col = member_tok.col;
+            field_count++;
+        } else if (member_tok.kind == TOKEN_OP) {
+            OpDecl *op = parse_op_decl(p);
+            if (method_count == method_cap) {
+                method_cap = (method_cap == 0) ? 4 : method_cap * 2;
+                methods = (MethodDecl *)realloc(methods, method_cap * sizeof(MethodDecl));
+            }
+            methods[method_count].is_public = is_public;
+            methods[method_count].is_static = is_static;
+            methods[method_count].op = *op;
+            method_count++;
+        } else {
+            parser_error(p, member_tok, "Attribut ('var'/'const') ou méthode ('op') attendu dans 'mixin'");
+            advance(p);
+        }
+        skip_newlines(p);
+    }
+
+    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le 'mixin'");
+
+    MixinDecl *decl = (MixinDecl *)arena_alloc(p->arena, sizeof(MixinDecl));
+    decl->name = name;
+    decl->field_count = field_count;
+    if (field_count > 0) {
+        decl->fields = (FieldDecl *)arena_alloc(p->arena, field_count * sizeof(FieldDecl));
+        memcpy(decl->fields, fields, field_count * sizeof(FieldDecl));
+    }
+    free(fields);
+
+    decl->method_count = method_count;
+    if (method_count > 0) {
+        decl->methods = (MethodDecl *)arena_alloc(p->arena, method_count * sizeof(MethodDecl));
+        memcpy(decl->methods, methods, method_count * sizeof(MethodDecl));
+    }
+    free(methods);
+
+    decl->line = kw.line;
+    decl->col = kw.col;
+    return decl;
+}
+
 // Analyse une déclaration de classe/struct : `type Nom [: Parent] { champs, constructeur, méthodes }`.
 static TypeDecl *parse_type_decl(Parser *p) {
     Token kw = expect(p, TOKEN_TYPE, "'type' attendu");
@@ -1062,6 +1152,10 @@ static TypeDecl *parse_type_decl(Parser *p) {
     expect(p, TOKEN_LBRACE, "'{' attendu après le nom du type");
     skip_newlines(p);
 
+    Token *uses = NULL;
+    size_t use_count = 0;
+    size_t use_cap = 0;
+
     FieldDecl *fields = NULL;
     size_t field_count = 0;
     size_t field_cap = 0;
@@ -1073,6 +1167,18 @@ static TypeDecl *parse_type_decl(Parser *p) {
     CtorDecl *ctor = NULL;
 
     while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        if (match(p, TOKEN_USE)) {
+            Token mixin_name = expect(p, TOKEN_IDENT, "Nom de mixin attendu après 'use'");
+            expect_stmt_end(p);
+            if (use_count == use_cap) {
+                use_cap = (use_cap == 0) ? 4 : use_cap * 2;
+                uses = (Token *)realloc(uses, use_cap * sizeof(Token));
+            }
+            uses[use_count++] = mixin_name;
+            skip_newlines(p);
+            continue;
+        }
+
         bool is_public = false;
         if (match(p, TOKEN_PLUS)) {
             is_public = true;
@@ -1150,6 +1256,12 @@ static TypeDecl *parse_type_decl(Parser *p) {
     decl->name = name;
     decl->has_parent = has_parent;
     decl->parent_name = parent_name;
+    decl->use_count = use_count;
+    if (use_count > 0) {
+        decl->uses = (Token *)arena_alloc(p->arena, use_count * sizeof(Token));
+        memcpy(decl->uses, uses, use_count * sizeof(Token));
+    }
+    free(uses);
     decl->field_count = field_count;
     if (field_count > 0) {
         decl->fields = (FieldDecl *)arena_alloc(p->arena, field_count * sizeof(FieldDecl));
@@ -1226,6 +1338,10 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
     size_t enum_count = 0;
     size_t enum_cap = 0;
 
+    MixinDecl **mixins = NULL;
+    size_t mixin_count = 0;
+    size_t mixin_cap = 0;
+
     TypeDecl **types = NULL;
     size_t type_count = 0;
     size_t type_cap = 0;
@@ -1243,6 +1359,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                 enums = (EnumDecl **)realloc(enums, enum_cap * sizeof(EnumDecl *));
             }
             enums[enum_count++] = decl;
+        } else if (check(&p, TOKEN_MIXIN)) {
+            MixinDecl *decl = parse_mixin_decl(&p);
+            if (mixin_count == mixin_cap) {
+                mixin_cap = (mixin_cap == 0) ? 4 : mixin_cap * 2;
+                mixins = (MixinDecl **)realloc(mixins, mixin_cap * sizeof(MixinDecl *));
+            }
+            mixins[mixin_count++] = decl;
         } else if (check(&p, TOKEN_TYPE)) {
             TypeDecl *decl = parse_type_decl(&p);
             if (type_count == type_cap) {
@@ -1258,7 +1381,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             }
             ops[op_count++] = decl;
         } else {
-            parser_error(&p, peek(&p), "Déclaration 'op', 'type' ou 'enum' attendue au niveau global");
+            parser_error(&p, peek(&p), "Déclaration 'op', 'type', 'mixin' ou 'enum' attendue au niveau global");
             advance(&p);
         }
         skip_newlines(&p);
@@ -1271,6 +1394,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
         memcpy(program->enums, enums, enum_count * sizeof(EnumDecl *));
     }
     free(enums);
+
+    program->mixin_count = mixin_count;
+    if (mixin_count > 0) {
+        program->mixins = (MixinDecl **)arena_alloc(arena, mixin_count * sizeof(MixinDecl *));
+        memcpy(program->mixins, mixins, mixin_count * sizeof(MixinDecl *));
+    }
+    free(mixins);
 
     program->type_count = type_count;
     if (type_count > 0) {

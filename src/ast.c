@@ -298,6 +298,28 @@ static void print_op_decl(const OpDecl *op, int indent) {
     print_stmt(op->body, indent + 1);
 }
 
+// Affiche une déclaration de `mixin` (champs et méthodes).
+static void print_mixin_decl(const MixinDecl *mx, int indent) {
+    print_indent(indent);
+    printf("MixinDecl ");
+    print_token(mx->name);
+    printf(" (%zu fields, %zu methods)\n", mx->field_count, mx->method_count);
+    for (size_t i = 0; i < mx->field_count; i++) {
+        const FieldDecl *f = &mx->fields[i];
+        print_indent(indent + 1);
+        printf("%c%s%s ", f->is_public ? '+' : '-',
+               f->is_static ? "static " : "",
+               f->is_const ? "const" : "var");
+        print_type(f->type);
+        printf(" ");
+        print_token(f->name);
+        printf("\n");
+    }
+    for (size_t i = 0; i < mx->method_count; i++) {
+        print_op_decl(&mx->methods[i].op, indent + 1);
+    }
+}
+
 // Affiche une déclaration de `type` (champs, constructeur, méthodes).
 static void print_type_decl(const TypeDecl *td, int indent) {
     print_indent(indent);
@@ -331,14 +353,17 @@ static void print_type_decl(const TypeDecl *td, int indent) {
 
 // Affiche l'AST complet d'un programme Crux.
 void ast_print_program(const Program *program) {
-    if (program->enum_count > 0 || program->type_count > 0) {
-        printf("Program (%zu enums, %zu types, %zu ops)\n",
-               program->enum_count, program->type_count, program->op_count);
+    if (program->enum_count > 0 || program->mixin_count > 0 || program->type_count > 0) {
+        printf("Program (%zu enums, %zu mixins, %zu types, %zu ops)\n",
+               program->enum_count, program->mixin_count, program->type_count, program->op_count);
     } else {
         printf("Program (%zu ops)\n", program->op_count);
     }
     for (size_t i = 0; i < program->enum_count; i++) {
         print_enum_decl(program->enums[i], 1);
+    }
+    for (size_t i = 0; i < program->mixin_count; i++) {
+        print_mixin_decl(program->mixins[i], 1);
     }
     for (size_t i = 0; i < program->type_count; i++) {
         print_type_decl(program->types[i], 1);
