@@ -45,4 +45,53 @@ echo "$ast_hello" | grep -q "If"
 echo "$ast_hello" | grep -q "Else:"
 echo "PASS: crux parse examples/hello.crx"
 
+# 5. Type Checker (Sema) : programme valide
+./crux check examples/hello.crx | grep -q "OK"
+echo "PASS: crux check examples/hello.crx"
+
+# 6. Type Checker (Sema) : doit rejeter i32 + f64 (Règle 2 : zéro conversion implicite)
+tmp_bad=$(mktemp --suffix=.crx)
+trap 'rm -f "$tmp_bad"' EXIT
+
+cat > "$tmp_bad" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 a = 5
+    var f64 b = 2.5
+    var f64 c = a + b
+    return 0
+}
+EOF
+if ./crux check "$tmp_bad" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter i32 + f64"
+    exit 1
+fi
+echo "PASS: sema rejette i32 + f64 (typage strict)"
+
+# 7. Type Checker (Sema) : doit rejeter la modification d'une const
+cat > "$tmp_bad" << 'EOF'
+op i32 main(List<String> args) {
+    const i32 x = 10
+    x = 20
+    return 0
+}
+EOF
+if ./crux check "$tmp_bad" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter la modification d'une const"
+    exit 1
+fi
+echo "PASS: sema rejette la modification d'une const"
+
+# 8. Type Checker (Sema) : doit accepter le cast explicite f64(a) + b
+cat > "$tmp_bad" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 a = 5
+    var f64 b = 2.5
+    var f64 c = f64(a) + b
+    print("c = {c}\n")
+    return 0
+}
+EOF
+./crux check "$tmp_bad" | grep -q "OK"
+echo "PASS: sema accepte le cast explicite f64(a) + b"
+
 echo "=== Tous les tests sont passés ==="

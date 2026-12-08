@@ -2,6 +2,7 @@
 #include "ast.h"
 #include "lexer.h"
 #include "parser.h"
+#include "sema.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,7 @@ static void print_usage(void) {
     printf("Usage:\n");
     printf("  crux run <fichier.crx>     Compile et exécute un programme Crux\n");
     printf("  crux build <fichier.crx>   Compile un programme Crux en binaire natif\n");
+    printf("  crux check <fichier.crx>   Vérifie la syntaxe et les types sans compiler\n");
     printf("  crux lex <fichier.crx>     Affiche les tokens du fichier (debug)\n");
     printf("  crux parse <fichier.crx>   Affiche l'AST du fichier (debug)\n");
     printf("  crux --version             Affiche la version de Crux\n");
@@ -112,6 +114,33 @@ static int run_parse_command(const char *path) {
     return had_error ? 1 : 0;
 }
 
+// Exécute la commande `crux check <fichier.crx>` (Lexer + Parser + Type Checker).
+static int run_check_command(const char *path) {
+    char *source = read_file(path);
+    if (source == NULL) {
+        return 1;
+    }
+
+    Arena arena;
+    arena_init(&arena, 0);
+
+    bool had_error = false;
+    Program *program = parser_parse_source(path, source, &arena, &had_error);
+
+    bool ok = false;
+    if (!had_error) {
+        ok = sema_check_program(path, program);
+    }
+
+    if (ok) {
+        printf("[crux] %s : OK (aucune erreur détectée)\n", path);
+    }
+
+    arena_free(&arena);
+    free(source);
+    return ok ? 0 : 1;
+}
+
 // Point d'entrée principal du CLI `crux`.
 int main(int argc, char **argv) {
     if (argc < 2) {
@@ -142,6 +171,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(cmd, "parse") == 0) {
         return run_parse_command(path);
+    }
+    if (strcmp(cmd, "check") == 0) {
+        return run_check_command(path);
     }
 
     printf("[crux] Commande '%s' sur '%s' (en cours d'implémentation - Phase 1).\n", cmd, path);

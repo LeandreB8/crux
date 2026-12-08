@@ -10,6 +10,28 @@ typedef struct TypeExpr TypeExpr;
 typedef struct Expr Expr;
 typedef struct Stmt Stmt;
 
+// Type résolu par l'analyseur sémantique (sema.c) et annoté sur chaque Expr.
+typedef enum {
+    RTYPE_ERROR = 0,    // Sentinel pour éviter les erreurs en cascade
+    RTYPE_VOID,
+    RTYPE_BOOL,
+    RTYPE_CHAR,
+    RTYPE_I8,
+    RTYPE_I16,
+    RTYPE_I32,
+    RTYPE_I64,
+    RTYPE_U8,
+    RTYPE_U16,
+    RTYPE_U32,
+    RTYPE_U64,
+    RTYPE_F32,
+    RTYPE_F64,
+    RTYPE_STRING,
+    RTYPE_LIST_STRING,  // Utilisé pour `List<String> args` de main en v0.1
+    RTYPE_INT_UNTYPED,  // Littéral entier (ex: 42), s'adapte à tout type entier
+    RTYPE_FLOAT_UNTYPED // Littéral flottant (ex: 3.14), s'adapte à f32 ou f64
+} ResolvedType;
+
 // =========================================================================
 // Types syntaxiques (ex: i32, *i32, ?i32, !String, List<String>)
 // =========================================================================
@@ -57,6 +79,7 @@ typedef enum {
 
 struct Expr {
     ExprKind kind;
+    ResolvedType resolved_type; // Rempli par sema.c lors de l'analyse sémantique
     int line;
     int col;
     union {
