@@ -56,11 +56,15 @@
       "patterns": [
         {
           "name": "storage.modifier.visibility.public.crux",
-          "match": "(?<=^\\s*)\\+(?=(var|const|op)\\b)"
+          "match": "(?<=^\\s*)\\+(?=(static\\s+)?(var|const|op)\\b)"
         },
         {
           "name": "storage.modifier.visibility.private.crux",
-          "match": "(?<=^\\s*)-(?=(var|const|op)\\b)"
+          "match": "(?<=^\\s*)-(?=(static\\s+)?(var|const|op)\\b)"
+        },
+        {
+          "name": "storage.modifier.static.crux",
+          "match": "\\bstatic\\b"
         }
       ]
     },

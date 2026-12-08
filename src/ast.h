@@ -315,6 +315,15 @@ typedef struct {
     int col;
 } TypeDecl;
 
+// Déclaration d'une extension de type : `extend i32 { +op bool is_even() { ... } }`
+typedef struct {
+    TypeExpr *target_type;
+    MethodDecl *methods;
+    size_t method_count;
+    int line;
+    int col;
+} ExtendDecl;
+
 typedef struct {
     EnumDecl **enums;
     size_t enum_count;
@@ -322,6 +331,8 @@ typedef struct {
     size_t mixin_count;
     TypeDecl **types;
     size_t type_count;
+    ExtendDecl **extends;
+    size_t extend_count;
     OpDecl **ops;
     size_t op_count;
 } Program;

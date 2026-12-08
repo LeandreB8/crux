@@ -4,6 +4,7 @@
   "description": "Coloration syntaxique configurable pour le langage Crux (.crx)",
   "version": "0.1.0",
   "publisher": "crux-lang",
+  "icon": "icons/crux.png",
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -21,7 +22,11 @@
         "extensions": [
           ".crx"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/crux.png",
+          "dark": "./icons/crux.png"
+        }
       }
     ],
     "grammars": [
@@ -29,6 +34,12 @@
         "language": "crux",
         "scopeName": "source.crux",
         "path": "./syntaxes/crux.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "crux",
+        "path": "./snippets/crux.json"
       }
     ]
   }

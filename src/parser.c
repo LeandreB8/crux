@@ -1138,6 +1138,59 @@ static MixinDecl *parse_mixin_decl(Parser *p) {
     return decl;
 }
 
+// Analyse une déclaration d'extension : `extend Type { +op ... }`.
+static ExtendDecl *parse_extend_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_EXTEND, "'extend' attendu");
+    TypeExpr *target_type = parse_type(p);
+    skip_newlines(p);
+    expect(p, TOKEN_LBRACE, "'{' attendu après le type dans 'extend'");
+    skip_newlines(p);
+
+    MethodDecl *methods = NULL;
+    size_t method_count = 0;
+    size_t method_cap = 0;
+
+    while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        bool is_public = true;
+        if (match(p, TOKEN_PLUS)) {
+            is_public = true;
+        } else if (match(p, TOKEN_MINUS)) {
+            is_public = false;
+        }
+        bool is_static = match(p, TOKEN_STATIC);
+
+        if (check(p, TOKEN_OP)) {
+            OpDecl *op = parse_op_decl(p);
+            if (method_count == method_cap) {
+                method_cap = (method_cap == 0) ? 4 : method_cap * 2;
+                methods = (MethodDecl *)realloc(methods, method_cap * sizeof(MethodDecl));
+            }
+            methods[method_count].is_public = is_public;
+            methods[method_count].is_static = is_static;
+            methods[method_count].op = *op;
+            method_count++;
+        } else {
+            parser_error(p, peek(p), "Déclaration de méthode 'op' attendue dans 'extend'");
+            advance(p);
+        }
+        skip_newlines(p);
+    }
+
+    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer 'extend'");
+
+    ExtendDecl *decl = (ExtendDecl *)arena_alloc(p->arena, sizeof(ExtendDecl));
+    decl->target_type = target_type;
+    decl->method_count = method_count;
+    if (method_count > 0) {
+        decl->methods = (MethodDecl *)arena_alloc(p->arena, method_count * sizeof(MethodDecl));
+        memcpy(decl->methods, methods, method_count * sizeof(MethodDecl));
+    }
+    free(methods);
+    decl->line = kw.line;
+    decl->col = kw.col;
+    return decl;
+}
+
 // Analyse une déclaration de classe/struct : `type Nom [: Parent] { champs, constructeur, méthodes }`.
 static TypeDecl *parse_type_decl(Parser *p) {
     Token kw = expect(p, TOKEN_TYPE, "'type' attendu");
@@ -1346,6 +1399,10 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
     size_t type_count = 0;
     size_t type_cap = 0;
 
+    ExtendDecl **extends = NULL;
+    size_t extend_count = 0;
+    size_t extend_cap = 0;
+
     OpDecl **ops = NULL;
     size_t op_count = 0;
     size_t op_cap = 0;
@@ -1373,6 +1430,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                 types = (TypeDecl **)realloc(types, type_cap * sizeof(TypeDecl *));
             }
             types[type_count++] = decl;
+        } else if (check(&p, TOKEN_EXTEND)) {
+            ExtendDecl *decl = parse_extend_decl(&p);
+            if (extend_count == extend_cap) {
+                extend_cap = (extend_cap == 0) ? 4 : extend_cap * 2;
+                extends = (ExtendDecl **)realloc(extends, extend_cap * sizeof(ExtendDecl *));
+            }
+            extends[extend_count++] = decl;
         } else if (check(&p, TOKEN_OP)) {
             OpDecl *decl = parse_op_decl(&p);
             if (op_count == op_cap) {
@@ -1381,7 +1445,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             }
             ops[op_count++] = decl;
         } else {
-            parser_error(&p, peek(&p), "Déclaration 'op', 'type', 'mixin' ou 'enum' attendue au niveau global");
+            parser_error(&p, peek(&p), "Déclaration 'op', 'type', 'mixin', 'extend' ou 'enum' attendue au niveau global");
             advance(&p);
         }
         skip_newlines(&p);
@@ -1408,6 +1472,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
         memcpy(program->types, types, type_count * sizeof(TypeDecl *));
     }
     free(types);
+
+    program->extend_count = extend_count;
+    if (extend_count > 0) {
+        program->extends = (ExtendDecl **)arena_alloc(arena, extend_count * sizeof(ExtendDecl *));
+        memcpy(program->extends, extends, extend_count * sizeof(ExtendDecl *));
+    }
+    free(extends);
 
     program->op_count = op_count;
     if (op_count > 0) {

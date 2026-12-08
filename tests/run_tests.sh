@@ -903,4 +903,71 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette '==' sur un type sans Equatable ni Comparable"
 
+# 45. Phase 3.5 : extend sur i32, String et sur un type utilisateur end-to-end
+cat > "$tmp_file" << 'EOF'
+extend i32 {
+    +op bool is_even() {
+        return self % 2 == 0
+    }
+
+    +op i32 add_val(i32 k) {
+        return self + k
+    }
+}
+
+extend String {
+    +op String shout() {
+        return self + "!"
+    }
+}
+
+type Point {
+    +var i32 x = 0
+    +var i32 y = 0
+
+    Point(i32 x, i32 y) {
+        self.x = x
+        self.y = y
+    }
+}
+
+extend Point {
+    +op i32 manhattan() {
+        return self.x + self.y
+    }
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var i32 n = 6
+        var String hi = "Crux"
+        var Point p = Point(3, 4)
+        print("{n.is_even()}|{n.add_val(4)}|{hi.shout()}|{p.manhattan()}\n")
+    }
+    return 0
+}
+EOF
+run_ext=$(./crux run "$tmp_file")
+if [[ "$run_ext" != "true|10|Crux!|7" ]]; then
+    echo "FAIL: sortie inattendue pour extend : '$run_ext'"
+    exit 1
+fi
+echo "PASS: crux run extend (i32, String, Point) -> '$run_ext'"
+
+# 46. Phase 3.5 : extend redéfinissant une méthode existante sur un type doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type Box {
+    +op i32 val() { return 1 }
+}
+extend Box {
+    +op i32 val() { return 2 }
+}
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter une méthode en double dans extend"
+    exit 1
+fi
+echo "PASS: sema rejette une méthode en double dans extend"
+
 echo "=== Tous les tests sont passés ==="

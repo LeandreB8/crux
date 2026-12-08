@@ -351,11 +351,24 @@ static void print_type_decl(const TypeDecl *td, int indent) {
     }
 }
 
+// Affiche une déclaration d'extension `extend Type { ... }`.
+static void print_extend_decl(const ExtendDecl *ext, int indent) {
+    print_indent(indent);
+    printf("ExtendDecl ");
+    print_type(ext->target_type);
+    printf(" (%zu methods)\n", ext->method_count);
+    for (size_t i = 0; i < ext->method_count; i++) {
+        print_op_decl(&ext->methods[i].op, indent + 1);
+    }
+}
+
 // Affiche l'AST complet d'un programme Crux.
 void ast_print_program(const Program *program) {
-    if (program->enum_count > 0 || program->mixin_count > 0 || program->type_count > 0) {
-        printf("Program (%zu enums, %zu mixins, %zu types, %zu ops)\n",
-               program->enum_count, program->mixin_count, program->type_count, program->op_count);
+    if (program->enum_count > 0 || program->mixin_count > 0 ||
+        program->type_count > 0 || program->extend_count > 0) {
+        printf("Program (%zu enums, %zu mixins, %zu types, %zu extends, %zu ops)\n",
+               program->enum_count, program->mixin_count, program->type_count,
+               program->extend_count, program->op_count);
     } else {
         printf("Program (%zu ops)\n", program->op_count);
     }
@@ -367,6 +380,9 @@ void ast_print_program(const Program *program) {
     }
     for (size_t i = 0; i < program->type_count; i++) {
         print_type_decl(program->types[i], 1);
+    }
+    for (size_t i = 0; i < program->extend_count; i++) {
+        print_extend_decl(program->extends[i], 1);
     }
     for (size_t i = 0; i < program->op_count; i++) {
         print_op_decl(program->ops[i], 1);

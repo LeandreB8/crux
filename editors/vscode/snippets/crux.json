@@ -1,0 +1,161 @@
+{
+  "Type i8": { "prefix": "i8", "body": "i8", "description": "Entier signé 8 bits" },
+  "Type i16": { "prefix": "i16", "body": "i16", "description": "Entier signé 16 bits" },
+  "Type i32": { "prefix": "i32", "body": "i32", "description": "Entier signé 32 bits" },
+  "Type i64": { "prefix": "i64", "body": "i64", "description": "Entier signé 64 bits" },
+  "Type u8": { "prefix": "u8", "body": "u8", "description": "Entier non signé 8 bits" },
+  "Type u16": { "prefix": "u16", "body": "u16", "description": "Entier non signé 16 bits" },
+  "Type u32": { "prefix": "u32", "body": "u32", "description": "Entier non signé 32 bits" },
+  "Type u64": { "prefix": "u64", "body": "u64", "description": "Entier non signé 64 bits" },
+  "Type f32": { "prefix": "f32", "body": "f32", "description": "Flottant 32 bits" },
+  "Type f64": { "prefix": "f64", "body": "f64", "description": "Flottant 64 bits" },
+  "Type bool": { "prefix": "bool", "body": "bool", "description": "Booléen (true / false)" },
+  "Type char": { "prefix": "char", "body": "char", "description": "Caractère" },
+  "Type String": { "prefix": "String", "body": "String", "description": "Chaîne UTF-8 Crux" },
+  "Type List": { "prefix": "List", "body": "List<${1:T}>", "description": "Liste dynamique typée" },
+  "Type Dict": { "prefix": "Dict", "body": "Dict<${1:K}, ${2:V}>", "description": "Dictionnaire clé -> valeur" },
+  "Type Set": { "prefix": "Set", "body": "Set<${1:T}>", "description": "Ensemble de valeurs uniques" },
+  "Type Stack": { "prefix": "Stack", "body": "Stack<${1:T}>", "description": "Pile LIFO typée" },
+  "Type Queue": { "prefix": "Queue", "body": "Queue<${1:T}>", "description": "File FIFO typée" },
+
+  "Point d'entrée main": {
+    "prefix": "main",
+    "body": [
+      "op i32 main(List<String> args) {",
+      "\t$0",
+      "\treturn 0",
+      "}"
+    ],
+    "description": "Fonction principale Crux"
+  },
+  "Fonction op": {
+    "prefix": "op",
+    "body": [
+      "op ${1:void} ${2:nom}(${3}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Déclaration de fonction Crux"
+  },
+  "Variable var": {
+    "prefix": "var",
+    "body": "var ${1:i32} ${2:nom} = ${0:0}",
+    "description": "Déclaration de variable mutable"
+  },
+  "Constante const": {
+    "prefix": "const",
+    "body": "const ${1:i32} ${2:NOM} = ${0:0}",
+    "description": "Déclaration de constante immuable"
+  },
+  "Classe type": {
+    "prefix": "type",
+    "body": [
+      "type ${1:Nom} {",
+      "\t+const ${2:String} ${3:name}",
+      "",
+      "\t${1:Nom}(${2:String} ${3:name}) {",
+      "\t\tself.${3:name} = ${3:name}",
+      "\t}",
+      "\t$0",
+      "}"
+    ],
+    "description": "Déclaration de type / classe Crux"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "enum ${1:Nom} {",
+      "\t${2:Variante1},",
+      "\t${3:Variante2}",
+      "}"
+    ],
+    "description": "Déclaration d'énumération Crux"
+  },
+  "Mixin": {
+    "prefix": "mixin",
+    "body": [
+      "mixin ${1:Nom} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Déclaration de mixin Crux"
+  },
+  "Extend": {
+    "prefix": "extend",
+    "body": [
+      "extend ${1:i32} {",
+      "\t+op ${2:bool} ${3:methode}() {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Extension de type Crux"
+  },
+  "Condition if": {
+    "prefix": "if",
+    "body": [
+      "if (${1:cond}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Bloc conditionnel if"
+  },
+  "Condition if/else": {
+    "prefix": "ife",
+    "body": [
+      "if (${1:cond}) {",
+      "\t$2",
+      "}",
+      "else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Bloc conditionnel if / else (else sur nouvelle ligne)"
+  },
+  "Boucle for plage": {
+    "prefix": "for",
+    "body": [
+      "for (i32 ${1:i} in ${2:0}..${3:10}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Boucle for sur une plage 0..n"
+  },
+  "Switch": {
+    "prefix": "switch",
+    "body": [
+      "switch (${1:expr}) {",
+      "\tcase ${2:val} {",
+      "\t\t$3",
+      "\t}",
+      "\tdefault {",
+      "\t\t$0",
+      "\t}",
+      "}"
+    ],
+    "description": "Instruction switch sans fallthrough"
+  },
+  "Bloc mem": {
+    "prefix": "mem",
+    "body": [
+      "mem {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Bloc d'arène mémoire (libération O(1) en sortie)"
+  },
+  "Affichage print": {
+    "prefix": "print",
+    "body": "print(\"${1}\\n\")$0",
+    "description": "Affichage sans saut de ligne automatique"
+  },
+  "Gestion d'erreur catch": {
+    "prefix": "catch",
+    "body": [
+      "catch ${1:err} {",
+      "\treturn ${1:err}",
+      "}"
+    ],
+    "description": "Bloc catch pour un appel faillible !T"
+  }
+}

@@ -234,6 +234,54 @@ static const FieldDecl *cg_find_field_in_hierarchy(const Codegen *cg, const Type
     return NULL;
 }
 
+// Indique si `ext` cible un `type` utilisateur (déjà injecté dans `TypeDecl->methods`).
+static bool cg_is_struct_extend(const Codegen *cg, const ExtendDecl *ext) {
+    if (ext == NULL || ext->target_type == NULL || ext->target_type->kind != TYPE_SIMPLE) {
+        return false;
+    }
+    Token name = ext->target_type->as.simple.name;
+    return cg_find_type(cg, name.start, name.length) != NULL;
+}
+
+// Cherche une méthode d'extension (`extend`) sur un type non-struct pour `ot`.
+static const MethodDecl *cg_find_extend_method(const Codegen *cg, const SemaType *ot,
+                                               const char *name, size_t len,
+                                               const ExtendDecl **out_ext) {
+    if (ot == NULL || cg->program == NULL) {
+        return NULL;
+    }
+    SemaTypeKind eff_kind = ot->kind;
+    if (eff_kind == STYPE_INT_UNTYPED) eff_kind = STYPE_I32;
+    if (eff_kind == STYPE_FLOAT_UNTYPED) eff_kind = STYPE_F64;
+
+    for (size_t i = 0; i < cg->program->extend_count; i++) {
+        const ExtendDecl *ext = cg->program->extends[i];
+        if (cg_is_struct_extend(cg, ext)) {
+            continue;
+        }
+        bool type_match = false;
+        if (eff_kind == STYPE_ENUM && ext->target_type->kind == TYPE_SIMPLE) {
+            Token tn = ext->target_type->as.simple.name;
+            type_match = slice_eq(tn.start, tn.length, ot->name, ot->name_len);
+        } else {
+            type_match = (type_expr_kind(ext->target_type) == eff_kind);
+        }
+        if (!type_match) {
+            continue;
+        }
+        for (size_t m = 0; m < ext->method_count; m++) {
+            Token mn = ext->methods[m].op.name;
+            if (mn.length == len && memcmp(mn.start, name, len) == 0) {
+                if (out_ext != NULL) {
+                    *out_ext = ext;
+                }
+                return &ext->methods[m];
+            }
+        }
+    }
+    return NULL;
+}
+
 // Émet l'expression C constante pour une méthode d'introspection compile-time sur `td`.
 // Inclut les attributs et méthodes hérités. Renvoie true si `mname` est reconnue.
 static bool emit_introspection_call(Codegen *cg, const TypeDecl *td, Token mname) {
@@ -1064,6 +1112,22 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     fputs(")", cg->out);
                     break;
                 }
+                // Appel d'une méthode d'extension sur primitif / String / enum
+                const ExtendDecl *ext = NULL;
+                const MethodDecl *em = cg_find_extend_method(cg, ot, mname.start, mname.length, &ext);
+                if (em != NULL && ext != NULL) {
+                    fputs("crx_ext_", cg->out);
+                    emit_type_suffix(cg, ext->target_type);
+                    fprintf(cg->out, "_%.*s(", (int)mname.length, mname.start);
+                    emit_expr(cg, obj);
+                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                        fputs(", ", cg->out);
+                        const TypeExpr *pt = (i < em->op.param_count) ? em->op.params[i].type : NULL;
+                        emit_expr_for_type(cg, expr->as.call.args[i], pt);
+                    }
+                    fputs(")", cg->out);
+                    break;
+                }
             }
 
             // `error("msg")` renvoie directement la chaîne CrxError
@@ -1767,6 +1831,23 @@ static void emit_method_signature(Codegen *cg, const TypeDecl *td, const MethodD
     fputs(")", cg->out);
 }
 
+// Émet la signature d'une méthode d'extension `crx_ext_<Suffix>_<Nom>(<Type> self, ...)`.
+static void emit_extend_method_signature(Codegen *cg, const ExtendDecl *ext, const OpDecl *op) {
+    emit_c_type(cg, op->return_type);
+    fputs(" crx_ext_", cg->out);
+    emit_type_suffix(cg, ext->target_type);
+    fprintf(cg->out, "_%.*s(", (int)op->name.length, op->name.start);
+    emit_c_type(cg, ext->target_type);
+    fputs(" self", cg->out);
+    for (size_t i = 0; i < op->param_count; i++) {
+        fputs(", ", cg->out);
+        emit_c_type(cg, op->params[i].type);
+        fputs(" ", cg->out);
+        emit_token(cg, op->params[i].name);
+    }
+    fputs(")", cg->out);
+}
+
 // Traduit tout un Program Crux en un fichier source C11 autonome.
 bool codegen_emit_c(const Program *program, FILE *out) {
     Codegen cg;
@@ -1801,6 +1882,16 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         fputs(";\n", out);
         for (size_t m = 0; m < td->method_count; m++) {
             emit_method_signature(&cg, td, &td->methods[m]);
+            fputs(";\n", out);
+        }
+    }
+    for (size_t i = 0; i < program->extend_count; i++) {
+        const ExtendDecl *ext = program->extends[i];
+        if (cg_is_struct_extend(&cg, ext)) {
+            continue;
+        }
+        for (size_t m = 0; m < ext->method_count; m++) {
+            emit_extend_method_signature(&cg, ext, &ext->methods[m].op);
             fputs(";\n", out);
         }
     }
@@ -1882,7 +1973,44 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         }
     }
 
+    // 1c. Définitions des méthodes d'extension sur primitifs / String / enum
+    for (size_t i = 0; i < program->extend_count; i++) {
+        const ExtendDecl *ext = program->extends[i];
+        if (cg_is_struct_extend(&cg, ext)) {
+            continue;
+        }
+        for (size_t m = 0; m < ext->method_count; m++) {
+            const OpDecl *op = &ext->methods[m].op;
+            cg.current_return_type = op->return_type;
+            cg.in_main = false;
+            cg.in_ctor = false;
+            cg.mem_depth = 0;
+            emit_extend_method_signature(&cg, ext, op);
+            fputs(" {\n", out);
+            cg.indent = 1;
+            cg_push_scope(&cg);
+            emit_indent(&cg);
+            fputs("(void)self;\n", out);
+            for (size_t s = 0; s < op->body->as.block.count; s++) {
+                emit_stmt(&cg, op->body->as.block.stmts[s]);
+            }
+            cg_pop_scope(&cg);
+            cg.indent = 0;
+            fputs("}\n\n", out);
+        }
+    }
+
     // 2. Définitions complètes de chaque fonction `op`
+    for (size_t i = 0; i < program->extend_count; i++) {
+        const ExtendDecl *ext = program->extends[i];
+        if (cg_is_struct_extend(&cg, ext)) {
+            continue;
+        }
+        for (size_t m = 0; m < ext->method_count; m++) {
+            emit_extend_method_signature(&cg, ext, &ext->methods[m].op);
+            fputs(";\n", out);
+        }
+    }
     for (size_t i = 0; i < program->op_count; i++) {
         const OpDecl *op = program->ops[i];
         cg.current_return_type = op->return_type;

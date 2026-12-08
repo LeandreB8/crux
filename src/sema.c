@@ -46,14 +46,19 @@ typedef struct {
     TypeDecl **types;
     size_t type_count;
     size_t type_capacity;
+    ExtendDecl **extends;
+    SemaType **extend_types;
+    size_t extend_count;
+    size_t extend_capacity;
     OpSymbol *ops;
     size_t op_count;
     size_t op_capacity;
     Scope *current_scope;
     SemaType *current_return_type;
-    TypeDecl *current_type; // Non-NULL dans une méthode ou un constructeur de ce `type`
-    bool in_ctor;           // true dans un constructeur (autorise init de champs const)
-    bool in_static_method;  // true dans une méthode static (`self` interdit)
+    TypeDecl *current_type;    // Non-NULL dans une méthode ou un constructeur de ce `type`
+    SemaType *current_ext_self;// Non-NULL dans un `extend` sur primitif / String / enum
+    bool in_ctor;              // true dans un constructeur (autorise init de champs const)
+    bool in_static_method;     // true dans une méthode static (`self` interdit)
     int loop_depth;         // > 0 si on est dans une boucle `for` (autorise break/continue)
     bool had_error;
 } Sema;
@@ -432,6 +437,30 @@ static MethodDecl *find_method_in_hierarchy(Sema *s, TypeDecl *td, const char *n
     return NULL;
 }
 
+// Cherche une méthode d'extension (`extend`) sur un type primitif, String ou enum.
+static MethodDecl *find_extend_method(Sema *s, const SemaType *obj_type, const char *name, size_t len) {
+    if (obj_type == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < s->extend_count; i++) {
+        const SemaType *et = s->extend_types[i];
+        bool match = types_equal(et, obj_type) ||
+                     (obj_type->kind == STYPE_INT_UNTYPED && et->kind == STYPE_I32) ||
+                     (obj_type->kind == STYPE_FLOAT_UNTYPED && et->kind == STYPE_F64);
+        if (!match) {
+            continue;
+        }
+        ExtendDecl *ext = s->extends[i];
+        for (size_t m = 0; m < ext->method_count; m++) {
+            Token mn = ext->methods[m].op.name;
+            if (slice_eq(mn.start, mn.length, name, len)) {
+                return &ext->methods[m];
+            }
+        }
+    }
+    return NULL;
+}
+
 static SemaType *resolve_type(Sema *s, const TypeExpr *type);
 
 // Vérifie si `td` (ou l'un de ses ancêtres) définit `+op String to_s()` (0 paramètre).
@@ -677,8 +706,35 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         }
         const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
         if (st == NULL || st->kind != STYPE_STRUCT) {
+            // Vérifie s'il existe une méthode d'extension (`extend i32`, `extend String`, etc.)
+            MethodDecl *em = find_extend_method(s, obj_type, mname.start, mname.length);
+            if (em != NULL) {
+                if (expr->as.call.arg_count != em->op.param_count) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf),
+                             "méthode d'extension '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                             (int)mname.length, mname.start,
+                             em->op.param_count, expr->as.call.arg_count);
+                    sema_error(s, expr->line, expr->col, buf);
+                    return resolve_type(s, em->op.return_type);
+                }
+                for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+                    SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
+                    SemaType *param_t = resolve_type(s, em->op.params[i].type);
+                    if (!types_compatible(s, param_t, arg_t)) {
+                        char exp_s[64], got_s[64], buf[512];
+                        sema_type_format(param_t, exp_s, sizeof(exp_s));
+                        sema_type_format(arg_t, got_s, sizeof(got_s));
+                        snprintf(buf, sizeof(buf),
+                                 "argument %zu de '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                                 i + 1, (int)mname.length, mname.start, exp_s, got_s);
+                        sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
+                    }
+                }
+                return resolve_type(s, em->op.return_type);
+            }
             sema_error(s, callee->line, callee->col,
-                       "appel de méthode uniquement supporté sur une instance de 'type'");
+                       "appel de méthode inconnu sur ce type");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         TypeDecl *td = find_type(s, st->name, st->name_len);
@@ -991,9 +1047,11 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             break;
 
         case EXPR_SELF:
-            if (s->current_type == NULL || s->in_static_method) {
+            if (s->current_ext_self != NULL && !s->in_static_method) {
+                result = s->current_ext_self;
+            } else if (s->current_type == NULL || s->in_static_method) {
                 sema_error(s, expr->line, expr->col,
-                           "'self' ne peut être utilisé que dans une méthode d'instance ou un constructeur");
+                           "'self' ne peut être utilisé que dans une méthode d'instance, un constructeur ou 'extend'");
             } else {
                 SemaType *st = make_struct_type(s->arena, s->current_type->name.start,
                                                 s->current_type->name.length);
@@ -2001,6 +2059,58 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
+    // Passe 0b-ter : traiter les `extend Type { ... }`
+    // - Sur un `type` utilisateur : injection directe dans `td->methods`
+    // - Sur un primitif / String / enum : enregistrement dans `s.extends`
+    for (size_t i = 0; i < program->extend_count; i++) {
+        ExtendDecl *ext = program->extends[i];
+        SemaType *target = resolve_type(&s, ext->target_type);
+        if (is_error_type(target)) {
+            continue;
+        }
+        if (target->kind == STYPE_STRUCT) {
+            TypeDecl *td = find_type(&s, target->name, target->name_len);
+            if (td != NULL && ext->method_count > 0) {
+                size_t new_mc = td->method_count + ext->method_count;
+                MethodDecl *nm = (MethodDecl *)arena_alloc(arena, new_mc * sizeof(MethodDecl));
+                if (td->method_count > 0) {
+                    memcpy(nm, td->methods, td->method_count * sizeof(MethodDecl));
+                }
+                size_t out_mc = td->method_count;
+                for (size_t m = 0; m < ext->method_count; m++) {
+                    bool dup = false;
+                    for (size_t e = 0; e < out_mc; e++) {
+                        if (slice_eq(nm[e].op.name.start, nm[e].op.name.length,
+                                     ext->methods[m].op.name.start, ext->methods[m].op.name.length)) {
+                            char buf[256];
+                            snprintf(buf, sizeof(buf),
+                                     "la méthode '%.*s' existe déjà sur '%.*s'",
+                                     (int)ext->methods[m].op.name.length, ext->methods[m].op.name.start,
+                                     (int)td->name.length, td->name.start);
+                            sema_error(&s, ext->methods[m].op.line, ext->methods[m].op.col, buf);
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        nm[out_mc++] = ext->methods[m];
+                    }
+                }
+                td->methods = nm;
+                td->method_count = out_mc;
+            }
+        } else {
+            if (s.extend_count == s.extend_capacity) {
+                s.extend_capacity = (s.extend_capacity == 0) ? 4 : s.extend_capacity * 2;
+                s.extends = (ExtendDecl **)realloc(s.extends, s.extend_capacity * sizeof(ExtendDecl *));
+                s.extend_types = (SemaType **)realloc(s.extend_types, s.extend_capacity * sizeof(SemaType *));
+            }
+            s.extends[s.extend_count] = ext;
+            s.extend_types[s.extend_count] = target;
+            s.extend_count++;
+        }
+    }
+
     // Passe 0c : valider l'héritage simple (`type B : A`) — existence, cycles, doublons d'attributs
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
@@ -2183,6 +2293,26 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.current_type = NULL;
     }
 
+    // Passe 2c : vérifier le corps des méthodes d'extension sur primitifs / String / enum
+    for (size_t i = 0; i < s.extend_count; i++) {
+        ExtendDecl *ext = s.extends[i];
+        s.current_ext_self = s.extend_types[i];
+        for (size_t m = 0; m < ext->method_count; m++) {
+            OpDecl *op = &ext->methods[m].op;
+            s.in_static_method = ext->methods[m].is_static;
+            s.current_return_type = resolve_type(&s, op->return_type);
+            push_scope(&s);
+            for (size_t p = 0; p < op->param_count; p++) {
+                SemaType *pt = resolve_type(&s, op->params[p].type);
+                declare_var(&s, op->params[p].name, pt, false);
+            }
+            check_block(&s, op->body, false);
+            pop_scope(&s);
+            s.in_static_method = false;
+        }
+        s.current_ext_self = NULL;
+    }
+
     for (size_t i = 0; i < s.op_count; i++) {
         free(s.ops[i].param_types);
     }
@@ -2190,6 +2320,8 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
     free(s.enums);
     free(s.mixins);
     free(s.types);
+    free(s.extends);
+    free(s.extend_types);
 
     return !s.had_error;
 }
