@@ -170,36 +170,72 @@ static const TypeDecl *cg_find_type(const Codegen *cg, const char *name, size_t 
     return NULL;
 }
 
-// Cherche une méthode dans un `TypeDecl` par son nom (NULL si introuvable).
-static const MethodDecl *cg_find_method(const TypeDecl *td, const char *name, size_t len) {
-    if (td == NULL) {
+// Renvoie le `TypeDecl` parent direct de `td` (NULL s'il n'hérite de rien).
+static const TypeDecl *cg_find_parent(const Codegen *cg, const TypeDecl *td) {
+    if (td == NULL || !td->has_parent) {
         return NULL;
     }
-    for (size_t i = 0; i < td->method_count; i++) {
-        Token mname = td->methods[i].op.name;
-        if (mname.length == len && memcmp(mname.start, name, len) == 0) {
-            return &td->methods[i];
+    return cg_find_type(cg, td->parent_name.start, td->parent_name.length);
+}
+
+// Remplit `chain` avec la hiérarchie de `td` dans l'ordre racine -> ... -> `td`.
+static size_t cg_collect_hierarchy(const Codegen *cg, const TypeDecl *td,
+                                   const TypeDecl **chain, size_t max_depth) {
+    const TypeDecl *rev[64];
+    size_t count = 0;
+    const TypeDecl *cur = td;
+    while (cur != NULL && count < max_depth && count < 64) {
+        rev[count++] = cur;
+        cur = cg_find_parent(cg, cur);
+    }
+    for (size_t i = 0; i < count; i++) {
+        chain[i] = rev[count - 1 - i];
+    }
+    return count;
+}
+
+// Cherche une méthode dans `td` puis dans ses ancêtres (override prioritaire).
+static const MethodDecl *cg_find_method_in_hierarchy(const Codegen *cg, const TypeDecl *td,
+                                                     const char *name, size_t len,
+                                                     const TypeDecl **out_owner) {
+    const TypeDecl *cur = td;
+    for (int depth = 0; cur != NULL && depth < 64; depth++) {
+        for (size_t i = 0; i < cur->method_count; i++) {
+            Token mname = cur->methods[i].op.name;
+            if (mname.length == len && memcmp(mname.start, name, len) == 0) {
+                if (out_owner != NULL) {
+                    *out_owner = cur;
+                }
+                return &cur->methods[i];
+            }
         }
+        cur = cg_find_parent(cg, cur);
     }
     return NULL;
 }
 
-// Cherche un attribut dans un `TypeDecl` par son nom (NULL si introuvable).
-static const FieldDecl *cg_find_field(const TypeDecl *td, const char *name, size_t len) {
-    if (td == NULL) {
-        return NULL;
-    }
-    for (size_t i = 0; i < td->field_count; i++) {
-        Token fname = td->fields[i].name;
-        if (fname.length == len && memcmp(fname.start, name, len) == 0) {
-            return &td->fields[i];
+// Cherche un attribut dans `td` puis dans ses ancêtres.
+static const FieldDecl *cg_find_field_in_hierarchy(const Codegen *cg, const TypeDecl *td,
+                                                   const char *name, size_t len,
+                                                   const TypeDecl **out_owner) {
+    const TypeDecl *cur = td;
+    for (int depth = 0; cur != NULL && depth < 64; depth++) {
+        for (size_t i = 0; i < cur->field_count; i++) {
+            Token fname = cur->fields[i].name;
+            if (fname.length == len && memcmp(fname.start, name, len) == 0) {
+                if (out_owner != NULL) {
+                    *out_owner = cur;
+                }
+                return &cur->fields[i];
+            }
         }
+        cur = cg_find_parent(cg, cur);
     }
     return NULL;
 }
 
 // Émet l'expression C constante pour une méthode d'introspection compile-time sur `td`.
-// Renvoie true si `mname` est une méthode d'introspection reconnue.
+// Inclut les attributs et méthodes hérités. Renvoie true si `mname` est reconnue.
 static bool emit_introspection_call(Codegen *cg, const TypeDecl *td, Token mname) {
     if (td == NULL) {
         return false;
@@ -209,11 +245,16 @@ static bool emit_introspection_call(Codegen *cg, const TypeDecl *td, Token mname
                 (int)td->name.length, td->name.start, td->name.length);
         return true;
     }
+    const TypeDecl *chain[64];
+    size_t depth = cg_collect_hierarchy(cg, td, chain, 64);
+
     if (slice_eq_cstr(mname.start, mname.length, "field_count")) {
         size_t inst_fields = 0;
-        for (size_t i = 0; i < td->field_count; i++) {
-            if (!td->fields[i].is_static) {
-                inst_fields++;
+        for (size_t c = 0; c < depth; c++) {
+            for (size_t i = 0; i < chain[c]->field_count; i++) {
+                if (!chain[c]->fields[i].is_static) {
+                    inst_fields++;
+                }
             }
         }
         fprintf(cg->out, "UINT64_C(%zu)", inst_fields);
@@ -223,17 +264,19 @@ static bool emit_introspection_call(Codegen *cg, const TypeDecl *td, Token mname
         fputs("crx_str_lit(\"", cg->out);
         size_t total_len = 0;
         bool first = true;
-        for (size_t i = 0; i < td->field_count; i++) {
-            if (td->fields[i].is_static) {
-                continue;
+        for (size_t c = 0; c < depth; c++) {
+            for (size_t i = 0; i < chain[c]->field_count; i++) {
+                if (chain[c]->fields[i].is_static) {
+                    continue;
+                }
+                if (!first) {
+                    fputs(", ", cg->out);
+                    total_len += 2;
+                }
+                emit_token(cg, chain[c]->fields[i].name);
+                total_len += chain[c]->fields[i].name.length;
+                first = false;
             }
-            if (!first) {
-                fputs(", ", cg->out);
-                total_len += 2;
-            }
-            emit_token(cg, td->fields[i].name);
-            total_len += td->fields[i].name.length;
-            first = false;
         }
         fprintf(cg->out, "\", %zu)", total_len);
         return true;
@@ -241,13 +284,33 @@ static bool emit_introspection_call(Codegen *cg, const TypeDecl *td, Token mname
     if (slice_eq_cstr(mname.start, mname.length, "methods")) {
         fputs("crx_str_lit(\"", cg->out);
         size_t total_len = 0;
-        for (size_t i = 0; i < td->method_count; i++) {
-            if (i > 0) {
-                fputs(", ", cg->out);
-                total_len += 2;
+        bool first = true;
+        for (size_t c = 0; c < depth; c++) {
+            for (size_t i = 0; i < chain[c]->method_count; i++) {
+                Token mn = chain[c]->methods[i].op.name;
+                // Évite les doublons si une méthode est surchargée dans un enfant
+                bool overridden_later = false;
+                for (size_t k = c + 1; k < depth; k++) {
+                    for (size_t j = 0; j < chain[k]->method_count; j++) {
+                        Token kn = chain[k]->methods[j].op.name;
+                        if (kn.length == mn.length && memcmp(kn.start, mn.start, mn.length) == 0) {
+                            overridden_later = true;
+                            break;
+                        }
+                    }
+                    if (overridden_later) break;
+                }
+                if (overridden_later) {
+                    continue;
+                }
+                if (!first) {
+                    fputs(", ", cg->out);
+                    total_len += 2;
+                }
+                emit_token(cg, mn);
+                total_len += mn.length;
+                first = false;
             }
-            emit_token(cg, td->methods[i].op.name);
-            total_len += td->methods[i].op.name.length;
         }
         fprintf(cg->out, "\", %zu)", total_len);
         return true;
@@ -654,16 +717,31 @@ static void emit_print_call(Codegen *cg, const Expr *call_expr) {
 
 static void emit_expr(Codegen *cg, const Expr *expr);
 
-// Émet `expr` en l'enveloppant dans `CrxOpt_<T>` si `expected` est un `?T` non-pointeur.
+// Émet `expr` en l'enveloppant dans `CrxOpt_<T>` / `CrxRes_<T>` ou cast d'upcasting `*Enfant -> *Parent`.
 static void emit_expr_for_type(Codegen *cg, const Expr *expr, const TypeExpr *expected) {
+    if (expected != NULL && expected->kind == TYPE_POINTER &&
+        expected->as.modifier.inner != NULL && expected->as.modifier.inner->kind == TYPE_SIMPLE) {
+        Token exp_name = expected->as.modifier.inner->as.simple.name;
+        if (cg_find_type(cg, exp_name.start, exp_name.length) != NULL &&
+            expr->resolved_type != NULL && expr->resolved_type->kind == STYPE_POINTER &&
+            expr->resolved_type->inner != NULL && expr->resolved_type->inner->kind == STYPE_STRUCT &&
+            !slice_eq(exp_name.start, exp_name.length,
+                      expr->resolved_type->inner->name, expr->resolved_type->inner->name_len)) {
+            fprintf(cg->out, "((CrxType_%.*s *)(", (int)exp_name.length, exp_name.start);
+            emit_expr(cg, expr);
+            fputs("))", cg->out);
+            return;
+        }
+    }
+
     if (expected != NULL && expected->kind == TYPE_OPTIONAL) {
         const TypeExpr *inner = expected->as.modifier.inner;
         if (inner != NULL && inner->kind == TYPE_POINTER) {
-            // ?*T : `none` -> NULL, sinon expression directe
+            // ?*T : `none` -> NULL, sinon expression directe (avec upcasting si besoin)
             if (expr->kind == EXPR_NONE) {
                 fputs("NULL", cg->out);
             } else {
-                emit_expr(cg, expr);
+                emit_expr_for_type(cg, expr, inner);
             }
             return;
         }
@@ -707,14 +785,27 @@ static void emit_expr_for_type(Codegen *cg, const Expr *expr, const TypeExpr *ex
     emit_expr(cg, expr);
 }
 
-// Émet `expr` en l'enveloppant dans `CrxOpt_<T>` selon un SemaType attendu (pour affectations).
+// Émet `expr` en l'enveloppant dans `CrxOpt_<T>` ou cast d'upcasting selon un SemaType attendu.
 static void emit_expr_for_sema_type(Codegen *cg, const Expr *expr, const SemaType *expected) {
+    if (expected != NULL && expected->kind == STYPE_POINTER &&
+        expected->inner != NULL && expected->inner->kind == STYPE_STRUCT &&
+        expr->resolved_type != NULL && expr->resolved_type->kind == STYPE_POINTER &&
+        expr->resolved_type->inner != NULL && expr->resolved_type->inner->kind == STYPE_STRUCT &&
+        !slice_eq(expected->inner->name, expected->inner->name_len,
+                  expr->resolved_type->inner->name, expr->resolved_type->inner->name_len)) {
+        fprintf(cg->out, "((CrxType_%.*s *)(",
+                (int)expected->inner->name_len, expected->inner->name);
+        emit_expr(cg, expr);
+        fputs("))", cg->out);
+        return;
+    }
+
     if (expected != NULL && expected->kind == STYPE_OPTIONAL) {
         if (expected->inner != NULL && expected->inner->kind == STYPE_POINTER) {
             if (expr->kind == EXPR_NONE) {
                 fputs("NULL", cg->out);
             } else {
-                emit_expr(cg, expr);
+                emit_expr_for_sema_type(cg, expr, expected->inner);
             }
             return;
         }
@@ -795,11 +886,19 @@ static void emit_expr_as_string(Codegen *cg, const Expr *expr) {
             emit_expr(cg, expr);
             fputs(")", cg->out);
             break;
-        case STYPE_STRUCT:
-            fprintf(cg->out, "crx_method_%.*s_to_s(", (int)t->name_len, t->name);
-            emit_self_arg(cg, expr);
-            fputs(")", cg->out);
+        case STYPE_STRUCT: {
+            const TypeDecl *td = cg_find_type(cg, t->name, t->name_len);
+            const TypeDecl *owner = td;
+            cg_find_method_in_hierarchy(cg, td, "to_s", 4, &owner);
+            if (owner != NULL) {
+                fprintf(cg->out, "crx_method_%.*s_to_s((CrxType_%.*s *)(",
+                        (int)owner->name.length, owner->name.start,
+                        (int)owner->name.length, owner->name.start);
+                emit_self_arg(cg, expr);
+                fputs("))", cg->out);
+            }
             break;
+        }
         default:
             fputs("crx_str_lit(\"<val>\", 5)", cg->out);
             break;
@@ -889,13 +988,14 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 const SemaType *st = (ot != NULL && ot->kind == STYPE_POINTER) ? ot->inner : ot;
                 if (st != NULL && st->kind == STYPE_STRUCT) {
                     const TypeDecl *td = cg_find_type(cg, st->name, st->name_len);
-                    const MethodDecl *m = cg_find_method(td, mname.start, mname.length);
+                    const TypeDecl *owner = td;
+                    const MethodDecl *m = cg_find_method_in_hierarchy(cg, td, mname.start, mname.length, &owner);
                     if (m == NULL && emit_introspection_call(cg, td, mname)) {
                         break;
                     }
                     if (m != NULL && m->is_static) {
                         fprintf(cg->out, "crx_static_op_%.*s_%.*s(",
-                                (int)st->name_len, st->name,
+                                (int)owner->name.length, owner->name.start,
                                 (int)mname.length, mname.start);
                         for (size_t i = 0; i < expr->as.call.arg_count; i++) {
                             if (i > 0) {
@@ -908,9 +1008,16 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                         break;
                     }
                     fprintf(cg->out, "crx_method_%.*s_%.*s(",
-                            (int)st->name_len, st->name,
+                            (int)owner->name.length, owner->name.start,
                             (int)mname.length, mname.start);
-                    emit_self_arg(cg, obj);
+                    if (owner != td) {
+                        fprintf(cg->out, "(CrxType_%.*s *)(",
+                                (int)owner->name.length, owner->name.start);
+                        emit_self_arg(cg, obj);
+                        fputs(")", cg->out);
+                    } else {
+                        emit_self_arg(cg, obj);
+                    }
                     for (size_t i = 0; i < expr->as.call.arg_count; i++) {
                         fputs(", ", cg->out);
                         const TypeExpr *pt = (m != NULL && i < m->op.param_count)
@@ -1029,11 +1136,14 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     emit_token(cg, expr->as.member.member);
                 } else if (ot->kind == STYPE_STRUCT) {
                     const TypeDecl *td = cg_find_type(cg, ot->name, ot->name_len);
-                    const FieldDecl *f = cg_find_field(td, expr->as.member.member.start,
-                                                       expr->as.member.member.length);
+                    const TypeDecl *owner = td;
+                    const FieldDecl *f = cg_find_field_in_hierarchy(cg, td,
+                                                                    expr->as.member.member.start,
+                                                                    expr->as.member.member.length,
+                                                                    &owner);
                     if (f != NULL && f->is_static) {
                         fprintf(cg->out, "crx_static_%.*s_%.*s",
-                                (int)ot->name_len, ot->name,
+                                (int)owner->name.length, owner->name.start,
                                 (int)expr->as.member.member.length, expr->as.member.member.start);
                     } else {
                         fputs("(", cg->out);
@@ -1510,18 +1620,23 @@ static void emit_type_decls(Codegen *cg) {
     fputs("// Définitions des structs et helpers ?T / !T pour les types utilisateur\n", out);
     for (size_t i = 0; i < program->type_count; i++) {
         const TypeDecl *td = program->types[i];
+        const TypeDecl *chain[64];
+        size_t depth = cg_collect_hierarchy(cg, td, chain, 64);
+
         fprintf(out, "struct CrxType_%.*s {\n", (int)td->name.length, td->name.start);
         size_t inst_fields = 0;
-        for (size_t f = 0; f < td->field_count; f++) {
-            if (td->fields[f].is_static) {
-                continue;
+        for (size_t c = 0; c < depth; c++) {
+            for (size_t f = 0; f < chain[c]->field_count; f++) {
+                if (chain[c]->fields[f].is_static) {
+                    continue;
+                }
+                fputs("    ", out);
+                emit_c_type(cg, chain[c]->fields[f].type);
+                fputs(" ", out);
+                emit_token(cg, chain[c]->fields[f].name);
+                fputs(";\n", out);
+                inst_fields++;
             }
-            fputs("    ", out);
-            emit_c_type(cg, td->fields[f].type);
-            fputs(" ", out);
-            emit_token(cg, td->fields[f].name);
-            fputs(";\n", out);
-            inst_fields++;
         }
         if (inst_fields == 0) {
             fputs("    int _dummy;\n", out);
@@ -1680,14 +1795,18 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         fprintf(out, "CrxType_%.*s *self = &_self_val;\n", (int)td->name.length, td->name.start);
         emit_indent(&cg);
         fputs("(void)self;\n", out);
-        for (size_t f = 0; f < td->field_count; f++) {
-            if (!td->fields[f].is_static && td->fields[f].default_init != NULL) {
-                emit_indent(&cg);
-                fputs("self->", out);
-                emit_token(&cg, td->fields[f].name);
-                fputs(" = ", out);
-                emit_expr_for_type(&cg, td->fields[f].default_init, td->fields[f].type);
-                fputs(";\n", out);
+        const TypeDecl *chain[64];
+        size_t depth = cg_collect_hierarchy(&cg, td, chain, 64);
+        for (size_t c = 0; c < depth; c++) {
+            for (size_t f = 0; f < chain[c]->field_count; f++) {
+                if (!chain[c]->fields[f].is_static && chain[c]->fields[f].default_init != NULL) {
+                    emit_indent(&cg);
+                    fputs("self->", out);
+                    emit_token(&cg, chain[c]->fields[f].name);
+                    fputs(" = ", out);
+                    emit_expr_for_type(&cg, chain[c]->fields[f].default_init, chain[c]->fields[f].type);
+                    fputs(";\n", out);
+                }
             }
         }
         if (td->ctor != NULL) {

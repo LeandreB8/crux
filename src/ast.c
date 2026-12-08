@@ -303,6 +303,10 @@ static void print_type_decl(const TypeDecl *td, int indent) {
     print_indent(indent);
     printf("TypeDecl ");
     print_token(td->name);
+    if (td->has_parent) {
+        printf(" : ");
+        print_token(td->parent_name);
+    }
     printf(" (%zu fields, %zu methods)\n", td->field_count, td->method_count);
     for (size_t i = 0; i < td->field_count; i++) {
         const FieldDecl *f = &td->fields[i];

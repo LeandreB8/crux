@@ -28,7 +28,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 ## Phase 3 — v0.3 : POO propre & Batteries incluses
 - [x] `type` : attributs, visibilité (`+`/`-`), constructeur, méthodes, `self.` obligatoire, convention `to_s()`
 - [x] Méthodes/attributs de classe (`static`) + introspection compile-time (`type_name()`, `field_count()`, `fields()`, `methods()`)
-- [ ] Héritage simple (`type B : A`)
+- [x] Héritage simple (`type B : A`)
 - [ ] `mixin` + `use` + mixins standards (`Comparable`, `Equatable`)
 - [ ] `extend` (sur `type` et sur types primitifs comme `i32`)
 - [ ] Collections natives : `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`

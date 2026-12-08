@@ -1048,10 +1048,16 @@ static OpDecl *parse_op_decl(Parser *p) {
     return decl;
 }
 
-// Analyse une déclaration de classe/struct : `type Nom { champs, constructeur, méthodes }`.
+// Analyse une déclaration de classe/struct : `type Nom [: Parent] { champs, constructeur, méthodes }`.
 static TypeDecl *parse_type_decl(Parser *p) {
     Token kw = expect(p, TOKEN_TYPE, "'type' attendu");
     Token name = expect(p, TOKEN_IDENT, "Nom de type attendu");
+    bool has_parent = false;
+    Token parent_name = {0};
+    if (match(p, TOKEN_COLON)) {
+        has_parent = true;
+        parent_name = expect(p, TOKEN_IDENT, "Nom du type parent attendu après ':'");
+    }
     skip_newlines(p);
     expect(p, TOKEN_LBRACE, "'{' attendu après le nom du type");
     skip_newlines(p);
@@ -1142,6 +1148,8 @@ static TypeDecl *parse_type_decl(Parser *p) {
 
     TypeDecl *decl = (TypeDecl *)arena_alloc(p->arena, sizeof(TypeDecl));
     decl->name = name;
+    decl->has_parent = has_parent;
+    decl->parent_name = parent_name;
     decl->field_count = field_count;
     if (field_count > 0) {
         decl->fields = (FieldDecl *)arena_alloc(p->arena, field_count * sizeof(FieldDecl));

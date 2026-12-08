@@ -286,9 +286,11 @@ typedef struct {
     int col;
 } CtorDecl;
 
-// Déclaration d'une classe/struct : `type Nom { ... }`
+// Déclaration d'une classe/struct : `type Nom [: Parent] { ... }`
 typedef struct {
     Token name;
+    bool has_parent;
+    Token parent_name;
     FieldDecl *fields;
     size_t field_count;
     CtorDecl *ctor; // NULL si pas de constructeur explicite

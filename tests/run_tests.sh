@@ -692,4 +692,101 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette l'appel d'une méthode static sur une instance"
 
+# 37. Phase 3.3 : Héritage simple (`type B : A`, 2 niveaux, override, upcasting *Enfant -> *Parent, introspection)
+cat > "$tmp_file" << 'EOF'
+type Entity {
+    +const String name
+    +var i32 x = 5
+
+    +op void move(i32 dx) {
+        self.x += dx
+    }
+
+    +op String to_s() {
+        return "Entity({self.name})"
+    }
+}
+
+type Player : Entity {
+    +var i32 hp = 100
+
+    Player(String name, i32 hp) {
+        self.name = name
+        self.hp = hp
+    }
+
+    +op String to_s() {
+        return "{self.name}@{self.x}({self.hp}HP)"
+    }
+}
+
+type Boss : Player {
+    +var i32 phase = 1
+
+    Boss(String name, i32 hp, i32 phase) {
+        self.name = name
+        self.hp = hp
+        self.phase = phase
+    }
+}
+
+op void advance(*Entity e, i32 step) {
+    e.move(step)
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var Boss b = Boss("Draco", 500, 2)
+        advance(&b, 10)
+        b.move(3)
+        print("{b}|p={b.phase}|fc={Boss.field_count()}|f=[{Boss.fields()}]|m=[{Boss.methods()}]\n")
+    }
+    return 0
+}
+EOF
+run_inh=$(./crux run "$tmp_file")
+if [[ "$run_inh" != "Draco@18(500HP)|p=2|fc=4|f=[name, x, hp, phase]|m=[move, to_s]" ]]; then
+    echo "FAIL: sortie inattendue pour héritage simple : '$run_inh'"
+    exit 1
+fi
+echo "PASS: crux run héritage simple (2 niveaux, upcasting, override, introspection) -> '$run_inh'"
+
+# 38. Phase 3.3 : cycle d'héritage doit être rejeté
+cat > "$tmp_file" << 'EOF'
+type A : B { +var i32 a = 1 }
+type B : A { +var i32 b = 2 }
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un cycle d'héritage"
+    exit 1
+fi
+echo "PASS: sema rejette un cycle d'héritage"
+
+# 39. Phase 3.3 : enfant ne peut pas accéder à un attribut privé du parent
+cat > "$tmp_file" << 'EOF'
+type Parent { -var i32 secret = 7 }
+type Child : Parent {
+    +op i32 steal() { return self.secret }
+}
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter l'accès enfant à un attribut privé du parent"
+    exit 1
+fi
+echo "PASS: sema rejette l'accès enfant à un attribut privé du parent"
+
+# 40. Phase 3.3 : redéfinition d'un attribut hérité doit être rejetée
+cat > "$tmp_file" << 'EOF'
+type Parent { +var i32 x = 1 }
+type Child : Parent { +var i32 x = 2 }
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter la redéfinition d'un attribut hérité"
+    exit 1
+fi
+echo "PASS: sema rejette la redéfinition d'un attribut hérité"
+
 echo "=== Tous les tests sont passés ==="

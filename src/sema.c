@@ -190,15 +190,28 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
     return true;
 }
 
+static TypeDecl *find_type(Sema *s, const char *name, size_t len);
+static bool is_subtype_of(Sema *s, const TypeDecl *child, const TypeDecl *ancestor);
+
 // Vérifie si une valeur de type `actual` est strictement assignable à `expected`.
 // Règle 2 : aucune conversion implicite entre types concrets (i32 != f64, *i32 != *i64).
-// Seuls les littéraux non typés (42, 3.14) s'adaptent à leur famille.
-static bool types_compatible(const SemaType *expected, const SemaType *actual) {
+// Seuls les littéraux non typés (42, 3.14) et l'upcasting `*Enfant -> *Parent` sont autorisés.
+static bool types_compatible(Sema *s, const SemaType *expected, const SemaType *actual) {
     if (is_error_type(expected) || is_error_type(actual)) {
         return true; // Évite les erreurs en cascade
     }
     if (types_equal(expected, actual)) {
         return true;
+    }
+    // Upcasting sûr sur pointeurs : `*Enfant` est compatible avec `*Parent`
+    if (expected->kind == STYPE_POINTER && actual->kind == STYPE_POINTER &&
+        expected->inner != NULL && actual->inner != NULL &&
+        expected->inner->kind == STYPE_STRUCT && actual->inner->kind == STYPE_STRUCT) {
+        TypeDecl *parent_td = find_type(s, expected->inner->name, expected->inner->name_len);
+        TypeDecl *child_td = find_type(s, actual->inner->name, actual->inner->name_len);
+        if (parent_td != NULL && child_td != NULL && is_subtype_of(s, child_td, parent_td)) {
+            return true;
+        }
     }
     if (actual->kind == STYPE_INT_UNTYPED && is_concrete_int(expected)) {
         return true;
@@ -211,14 +224,14 @@ static bool types_compatible(const SemaType *expected, const SemaType *actual) {
         if (actual->kind == STYPE_NONE) {
             return true;
         }
-        return types_compatible(expected->inner, actual);
+        return types_compatible(s, expected->inner, actual);
     }
     // Un résultat faillible `!T` accepte une erreur (`Error`) ou une valeur de type `T`.
     if (expected->kind == STYPE_FALLIBLE) {
         if (actual->kind == STYPE_ERROR_VAL) {
             return true;
         }
-        return types_compatible(expected->inner, actual);
+        return types_compatible(s, expected->inner, actual);
     }
     return false;
 }
@@ -350,34 +363,70 @@ static TypeDecl *find_type(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
-// Cherche un attribut dans un `type` (NULL si introuvable).
-static FieldDecl *find_field(const TypeDecl *td, const char *name, size_t len) {
-    for (size_t i = 0; i < td->field_count; i++) {
-        if (slice_eq(td->fields[i].name.start, td->fields[i].name.length, name, len)) {
-            return &td->fields[i];
+// Renvoie le `TypeDecl` parent direct de `td` (NULL s'il n'hérite de rien).
+static TypeDecl *find_parent_type(Sema *s, const TypeDecl *td) {
+    if (td == NULL || !td->has_parent) {
+        return NULL;
+    }
+    return find_type(s, td->parent_name.start, td->parent_name.length);
+}
+
+// Indique si `child` hérite directement ou indirectement de `ancestor`.
+static bool is_subtype_of(Sema *s, const TypeDecl *child, const TypeDecl *ancestor) {
+    const TypeDecl *cur = find_parent_type(s, child);
+    for (int depth = 0; cur != NULL && depth < 64; depth++) {
+        if (cur == ancestor) {
+            return true;
         }
+        cur = find_parent_type(s, cur);
+    }
+    return false;
+}
+
+// Cherche un attribut dans `td` puis dans ses ancêtres. Écrit le propriétaire dans `out_owner`.
+static FieldDecl *find_field_in_hierarchy(Sema *s, TypeDecl *td, const char *name, size_t len,
+                                          TypeDecl **out_owner) {
+    TypeDecl *cur = td;
+    for (int depth = 0; cur != NULL && depth < 64; depth++) {
+        for (size_t i = 0; i < cur->field_count; i++) {
+            if (slice_eq(cur->fields[i].name.start, cur->fields[i].name.length, name, len)) {
+                if (out_owner != NULL) {
+                    *out_owner = cur;
+                }
+                return &cur->fields[i];
+            }
+        }
+        cur = find_parent_type(s, cur);
     }
     return NULL;
 }
 
-// Cherche une méthode dans un `type` (NULL si introuvable).
-static MethodDecl *find_method(const TypeDecl *td, const char *name, size_t len) {
-    for (size_t i = 0; i < td->method_count; i++) {
-        if (slice_eq(td->methods[i].op.name.start, td->methods[i].op.name.length, name, len)) {
-            return &td->methods[i];
+// Cherche une méthode dans `td` puis dans ses ancêtres (override prioritaire).
+static MethodDecl *find_method_in_hierarchy(Sema *s, TypeDecl *td, const char *name, size_t len,
+                                            TypeDecl **out_owner) {
+    TypeDecl *cur = td;
+    for (int depth = 0; cur != NULL && depth < 64; depth++) {
+        for (size_t i = 0; i < cur->method_count; i++) {
+            if (slice_eq(cur->methods[i].op.name.start, cur->methods[i].op.name.length, name, len)) {
+                if (out_owner != NULL) {
+                    *out_owner = cur;
+                }
+                return &cur->methods[i];
+            }
         }
+        cur = find_parent_type(s, cur);
     }
     return NULL;
 }
 
 static SemaType *resolve_type(Sema *s, const TypeExpr *type);
 
-// Vérifie si `td` définit une méthode d'instance publique `+op String to_s()` (0 paramètre).
-static bool type_has_public_to_s(Sema *s, const TypeDecl *td) {
+// Vérifie si `td` (ou l'un de ses ancêtres) définit `+op String to_s()` (0 paramètre).
+static bool type_has_public_to_s(Sema *s, TypeDecl *td) {
     if (td == NULL) {
         return false;
     }
-    MethodDecl *m = find_method(td, "to_s", 4);
+    MethodDecl *m = find_method_in_hierarchy(s, td, "to_s", 4, NULL);
     if (m == NULL || !m->is_public || m->is_static || m->op.param_count != 0) {
         return false;
     }
@@ -554,7 +603,8 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                     if (intro != NULL) {
                         return intro;
                     }
-                    MethodDecl *m = find_method(static_td, mname.start, mname.length);
+                    TypeDecl *owner = NULL;
+                    MethodDecl *m = find_method_in_hierarchy(s, static_td, mname.start, mname.length, &owner);
                     if (m == NULL) {
                         char buf[256];
                         snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur le type '%.*s'",
@@ -572,11 +622,11 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                         sema_error(s, mname.line, mname.col, buf);
                         return make_simple_type(s->arena, STYPE_ERROR);
                     }
-                    if (!m->is_public && s->current_type != static_td) {
+                    if (!m->is_public && s->current_type != owner) {
                         char buf[256];
                         snprintf(buf, sizeof(buf), "la méthode static '%.*s' de '%.*s' est privée",
                                  (int)mname.length, mname.start,
-                                 (int)static_td->name.length, static_td->name.start);
+                                 (int)owner->name.length, owner->name.start);
                         sema_error(s, mname.line, mname.col, buf);
                     }
                     if (expr->as.call.arg_count != m->op.param_count) {
@@ -592,7 +642,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                     for (size_t i = 0; i < expr->as.call.arg_count; i++) {
                         SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
                         SemaType *param_t = resolve_type(s, m->op.params[i].type);
-                        if (!types_compatible(param_t, arg_t)) {
+                        if (!types_compatible(s, param_t, arg_t)) {
                             char exp_s[64], got_s[64], buf[512];
                             sema_type_format(param_t, exp_s, sizeof(exp_s));
                             sema_type_format(arg_t, got_s, sizeof(got_s));
@@ -619,7 +669,8 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         TypeDecl *td = find_type(s, st->name, st->name_len);
-        MethodDecl *m = (td != NULL) ? find_method(td, mname.start, mname.length) : NULL;
+        TypeDecl *owner = NULL;
+        MethodDecl *m = (td != NULL) ? find_method_in_hierarchy(s, td, mname.start, mname.length, &owner) : NULL;
         if (m == NULL) {
             SemaType *intro = check_introspection_call(s, expr, mname);
             if (intro != NULL) {
@@ -636,15 +687,15 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             snprintf(buf, sizeof(buf),
                      "la méthode '%.*s' est static : appelez-la via '%.*s.%.*s(...)'",
                      (int)mname.length, mname.start,
-                     (int)td->name.length, td->name.start,
+                     (int)owner->name.length, owner->name.start,
                      (int)mname.length, mname.start);
             sema_error(s, mname.line, mname.col, buf);
             return make_simple_type(s->arena, STYPE_ERROR);
         }
-        if (!m->is_public && s->current_type != td) {
+        if (!m->is_public && s->current_type != owner) {
             char buf[256];
             snprintf(buf, sizeof(buf), "la méthode '%.*s' de '%.*s' est privée",
-                     (int)mname.length, mname.start, (int)td->name.length, td->name.start);
+                     (int)mname.length, mname.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mname.line, mname.col, buf);
         }
         if (expr->as.call.arg_count != m->op.param_count) {
@@ -660,7 +711,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         for (size_t i = 0; i < expr->as.call.arg_count; i++) {
             SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
             SemaType *param_t = resolve_type(s, m->op.params[i].type);
-            if (!types_compatible(param_t, arg_t)) {
+            if (!types_compatible(s, param_t, arg_t)) {
                 char exp_s[64], got_s[64], buf[512];
                 sema_type_format(param_t, exp_s, sizeof(exp_s));
                 sema_type_format(arg_t, got_s, sizeof(got_s));
@@ -732,7 +783,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         for (size_t i = 0; i < expected_params; i++) {
             SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
             SemaType *param_t = resolve_type(s, td->ctor->params[i].type);
-            if (!types_compatible(param_t, arg_t)) {
+            if (!types_compatible(s, param_t, arg_t)) {
                 char exp_s[64], got_s[64], buf[512];
                 sema_type_format(param_t, exp_s, sizeof(exp_s));
                 sema_type_format(arg_t, got_s, sizeof(got_s));
@@ -768,7 +819,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         Expr *arg = expr->as.call.args[i];
         SemaType *actual = check_expr(s, arg);
         SemaType *expected = op->param_types[i];
-        if (!types_compatible(expected, actual)) {
+        if (!types_compatible(s, expected, actual)) {
             char exp_s[64], act_s[64], buf[512];
             sema_type_format(expected, exp_s, sizeof(exp_s));
             sema_type_format(actual, act_s, sizeof(act_s));
@@ -1022,7 +1073,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 sema_error(s, expr->line, expr->col, buf);
                 break;
             }
-            if (!types_compatible(opt_type->inner, fb_type)) {
+            if (!types_compatible(s, opt_type->inner, fb_type)) {
                 char exp_s[64], fb_s[64], buf[256];
                 sema_type_format(opt_type->inner, exp_s, sizeof(exp_s));
                 sema_type_format(fb_type, fb_s, sizeof(fb_s));
@@ -1084,7 +1135,8 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     if (static_td != NULL) {
                         obj->resolved_type = make_struct_type(s->arena, static_td->name.start,
                                                               static_td->name.length);
-                        FieldDecl *f = find_field(static_td, mem.start, mem.length);
+                        TypeDecl *owner = NULL;
+                        FieldDecl *f = find_field_in_hierarchy(s, static_td, mem.start, mem.length, &owner);
                         if (f == NULL) {
                             char buf[256];
                             snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
@@ -1102,11 +1154,11 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                             sema_error(s, mem.line, mem.col, buf);
                             break;
                         }
-                        if (!f->is_public && s->current_type != static_td) {
+                        if (!f->is_public && s->current_type != owner) {
                             char buf[256];
                             snprintf(buf, sizeof(buf), "l'attribut static '%.*s' de '%.*s' est privé",
                                      (int)mem.length, mem.start,
-                                     (int)static_td->name.length, static_td->name.start);
+                                     (int)owner->name.length, owner->name.start);
                             sema_error(s, mem.line, mem.col, buf);
                             break;
                         }
@@ -1133,7 +1185,8 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
             if (st != NULL && st->kind == STYPE_STRUCT) {
                 TypeDecl *td = find_type(s, st->name, st->name_len);
-                FieldDecl *f = (td != NULL) ? find_field(td, mem.start, mem.length) : NULL;
+                TypeDecl *owner = NULL;
+                FieldDecl *f = (td != NULL) ? find_field_in_hierarchy(s, td, mem.start, mem.length, &owner) : NULL;
                 if (f == NULL) {
                     char buf[256];
                     snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
@@ -1146,15 +1199,15 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     snprintf(buf, sizeof(buf),
                              "l'attribut '%.*s' est static : accédez-y via '%.*s.%.*s'",
                              (int)mem.length, mem.start,
-                             (int)td->name.length, td->name.start,
+                             (int)owner->name.length, owner->name.start,
                              (int)mem.length, mem.start);
                     sema_error(s, mem.line, mem.col, buf);
                     break;
                 }
-                if (!f->is_public && s->current_type != td) {
+                if (!f->is_public && s->current_type != owner) {
                     char buf[256];
                     snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' est privé",
-                             (int)mem.length, mem.start, (int)td->name.length, td->name.start);
+                             (int)mem.length, mem.start, (int)owner->name.length, owner->name.start);
                     sema_error(s, mem.line, mem.col, buf);
                     break;
                 }
@@ -1274,7 +1327,8 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
             if (static_td != NULL) {
                 obj->resolved_type = make_struct_type(s->arena, static_td->name.start,
                                                       static_td->name.length);
-                FieldDecl *f = find_field(static_td, mem.start, mem.length);
+                TypeDecl *owner = NULL;
+                FieldDecl *f = find_field_in_hierarchy(s, static_td, mem.start, mem.length, &owner);
                 if (f == NULL) {
                     char buf[256];
                     snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
@@ -1291,11 +1345,11 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
                     sema_error(s, mem.line, mem.col, buf);
                     return;
                 }
-                if (!f->is_public && s->current_type != static_td) {
+                if (!f->is_public && s->current_type != owner) {
                     char buf[256];
                     snprintf(buf, sizeof(buf), "l'attribut static '%.*s' de '%.*s' est privé",
                              (int)mem.length, mem.start,
-                             (int)static_td->name.length, static_td->name.start);
+                             (int)owner->name.length, owner->name.start);
                     sema_error(s, mem.line, mem.col, buf);
                     return;
                 }
@@ -1333,7 +1387,8 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
             return;
         }
         TypeDecl *td = find_type(s, st->name, st->name_len);
-        FieldDecl *f = (td != NULL) ? find_field(td, mem.start, mem.length) : NULL;
+        TypeDecl *owner = NULL;
+        FieldDecl *f = (td != NULL) ? find_field_in_hierarchy(s, td, mem.start, mem.length, &owner) : NULL;
         if (f == NULL) {
             char buf[256];
             snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
@@ -1341,10 +1396,10 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
             sema_error(s, mem.line, mem.col, buf);
             return;
         }
-        if (!f->is_public && s->current_type != td) {
+        if (!f->is_public && s->current_type != owner) {
             char buf[256];
             snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' est privé",
-                     (int)mem.length, mem.start, (int)td->name.length, td->name.start);
+                     (int)mem.length, mem.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mem.line, mem.col, buf);
             return;
         }
@@ -1352,7 +1407,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         if (f->is_const && !allow_const_init) {
             char buf[256];
             snprintf(buf, sizeof(buf), "impossible de modifier l'attribut constant '%.*s' de '%.*s'",
-                     (int)mem.length, mem.start, (int)td->name.length, td->name.start);
+                     (int)mem.length, mem.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mem.line, mem.col, buf);
             return;
         }
@@ -1365,7 +1420,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
     }
 
     check_assign_compat:
-    if (!types_compatible(target_type, val_type)) {
+    if (!types_compatible(s, target_type, val_type)) {
         char t_s[64], v_s[64], buf[512];
         sema_type_format(target_type, t_s, sizeof(t_s));
         sema_type_format(val_type, v_s, sizeof(v_s));
@@ -1509,7 +1564,7 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
             SemaType *val_type = check_expr(s, c->value);
 
             if (!is_error_type(val_type)) {
-                if (!types_compatible(subj, val_type)) {
+                if (!types_compatible(s, subj, val_type)) {
                     char exp_s[64], got_s[64], buf[256];
                     sema_type_format(subj, exp_s, sizeof(exp_s));
                     sema_type_format(val_type, got_s, sizeof(got_s));
@@ -1574,7 +1629,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             }
             if (stmt->as.var_decl.init != NULL) {
                 SemaType *init_type = check_expr(s, stmt->as.var_decl.init);
-                if (!types_compatible(decl_type, init_type)) {
+                if (!types_compatible(s, decl_type, init_type)) {
                     char d_s[64], i_s[64], buf[512];
                     sema_type_format(decl_type, d_s, sizeof(d_s));
                     sema_type_format(init_type, i_s, sizeof(i_s));
@@ -1622,7 +1677,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             }
             SemaType *start_type = check_expr(s, stmt->as.for_range.start);
             SemaType *end_type = check_expr(s, stmt->as.for_range.end);
-            if (!types_compatible(var_type, start_type) || !types_compatible(var_type, end_type)) {
+            if (!types_compatible(s, var_type, start_type) || !types_compatible(s, var_type, end_type)) {
                 sema_error(s, stmt->line, stmt->col,
                            "les bornes de la plage '..' doivent correspondre au type de la variable");
             }
@@ -1674,7 +1729,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
                 if (s->current_return_type->kind == STYPE_VOID) {
                     sema_error(s, stmt->line, stmt->col,
                                "une fonction 'void' ne peut pas retourner de valeur");
-                } else if (!types_compatible(s->current_return_type, val_type)) {
+                } else if (!types_compatible(s, s->current_return_type, val_type)) {
                     char r_s[64], v_s[64], buf[512];
                     sema_type_format(s->current_return_type, r_s, sizeof(r_s));
                     sema_type_format(val_type, v_s, sizeof(v_s));
@@ -1798,6 +1853,43 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.types[s.type_count++] = td;
     }
 
+    // Passe 0c : valider l'héritage simple (`type B : A`) — existence, cycles, doublons d'attributs
+    for (size_t i = 0; i < program->type_count; i++) {
+        TypeDecl *td = program->types[i];
+        if (!td->has_parent) {
+            continue;
+        }
+        TypeDecl *parent = find_type(&s, td->parent_name.start, td->parent_name.length);
+        if (parent == NULL) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "type parent '%.*s' inconnu pour '%.*s'",
+                     (int)td->parent_name.length, td->parent_name.start,
+                     (int)td->name.length, td->name.start);
+            sema_error(&s, td->parent_name.line, td->parent_name.col, buf);
+            continue;
+        }
+        if (parent == td || is_subtype_of(&s, parent, td)) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "cycle d'héritage détecté pour le type '%.*s'",
+                     (int)td->name.length, td->name.start);
+            sema_error(&s, td->line, td->col, buf);
+            continue;
+        }
+        for (size_t f = 0; f < td->field_count; f++) {
+            TypeDecl *owner = NULL;
+            if (find_field_in_hierarchy(&s, parent, td->fields[f].name.start,
+                                        td->fields[f].name.length, &owner) != NULL) {
+                char buf[256];
+                snprintf(buf, sizeof(buf),
+                         "l'attribut '%.*s' de '%.*s' redéfinit un attribut déjà hérité de '%.*s'",
+                         (int)td->fields[f].name.length, td->fields[f].name.start,
+                         (int)td->name.length, td->name.start,
+                         (int)owner->name.length, owner->name.start);
+                sema_error(&s, td->fields[f].line, td->fields[f].col, buf);
+            }
+        }
+    }
+
     // Passe 1 : enregistrer toutes les signatures `op`
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
@@ -1858,7 +1950,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             }
             if (td->fields[f].default_init != NULL) {
                 SemaType *it = check_expr(&s, td->fields[f].default_init);
-                if (!types_compatible(ft, it)) {
+                if (!types_compatible(&s, ft, it)) {
                     char f_s[64], i_s[64], buf[256];
                     sema_type_format(ft, f_s, sizeof(f_s));
                     sema_type_format(it, i_s, sizeof(i_s));
