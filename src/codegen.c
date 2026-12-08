@@ -22,6 +22,8 @@ typedef struct CgScope {
 
 // État interne du générateur de code C.
 typedef struct {
+    const Program *program;
+    const TypeExpr *current_return_type;
     FILE *out;
     int indent;
     CgScope *scope;
@@ -80,8 +82,19 @@ static SemaTypeKind cg_find_var(const Codegen *cg, const char *name, size_t len)
     return STYPE_ERROR;
 }
 
+// Recherche une déclaration `op` dans le programme par son nom.
+static const OpDecl *cg_find_op(const Codegen *cg, const char *name, size_t len) {
+    for (size_t i = 0; i < cg->program->op_count; i++) {
+        const OpDecl *op = cg->program->ops[i];
+        if (slice_eq(op->name.start, op->name.length, name, len)) {
+            return op;
+        }
+    }
+    return NULL;
+}
+
 // =========================================================================
-// Utilitaires d'écriture de code C
+// Utilitaires de types C11 et d'optionnels (?T / ?*T)
 // =========================================================================
 
 // Écrit l'indentation courante (4 espaces par niveau) dans le fichier C.
@@ -96,13 +109,16 @@ static void emit_token(Codegen *cg, Token tok) {
     fprintf(cg->out, "%.*s", (int)tok.length, tok.start);
 }
 
-// Détermine la catégorie SemaTypeKind d'un TypeExpr pour l'affichage dans print.
+// Détermine la catégorie SemaTypeKind d'un TypeExpr.
 static SemaTypeKind type_expr_kind(const TypeExpr *type) {
     if (type == NULL) {
         return STYPE_ERROR;
     }
     if (type->kind == TYPE_POINTER) {
         return STYPE_POINTER;
+    }
+    if (type->kind == TYPE_OPTIONAL) {
+        return STYPE_OPTIONAL;
     }
     if (type->kind != TYPE_SIMPLE) {
         return STYPE_ERROR;
@@ -130,7 +146,66 @@ static SemaTypeKind type_expr_kind(const TypeExpr *type) {
     }
 }
 
-// Émet le type C11 complet correspondant à un TypeExpr (y compris *T, **T...).
+// Renvoie le suffixe utilisé pour nommer les types/helpers CrxOpt_<suffix>.
+static const char *opt_suffix(SemaTypeKind kind) {
+    switch (kind) {
+        case STYPE_BOOL:   return "bool";
+        case STYPE_CHAR:   return "char";
+        case STYPE_I8:     return "i8";
+        case STYPE_I16:    return "i16";
+        case STYPE_I32:    return "i32";
+        case STYPE_I64:    return "i64";
+        case STYPE_U8:     return "u8";
+        case STYPE_U16:    return "u16";
+        case STYPE_U32:    return "u32";
+        case STYPE_U64:    return "u64";
+        case STYPE_F32:    return "f32";
+        case STYPE_F64:    return "f64";
+        case STYPE_STRING: return "String";
+        default:           return "i32";
+    }
+}
+
+// Émet le type C11 correspondant à un SemaType résolu (utilisé pour les casts de ?*T).
+static void emit_sema_c_type(Codegen *cg, const SemaType *type) {
+    if (type == NULL) {
+        fputs("int32_t", cg->out);
+        return;
+    }
+    if (type->kind == STYPE_POINTER) {
+        emit_sema_c_type(cg, type->inner);
+        fputs("*", cg->out);
+        return;
+    }
+    if (type->kind == STYPE_OPTIONAL) {
+        if (type->inner != NULL && type->inner->kind == STYPE_POINTER) {
+            // ?*T a zéro coût mémoire en C : c'est directement T* (none == NULL)
+            emit_sema_c_type(cg, type->inner);
+        } else if (type->inner != NULL) {
+            fprintf(cg->out, "CrxOpt_%s", opt_suffix(type->inner->kind));
+        }
+        return;
+    }
+    switch (type->kind) {
+        case STYPE_VOID:   fputs("void", cg->out); break;
+        case STYPE_BOOL:   fputs("bool", cg->out); break;
+        case STYPE_CHAR:   fputs("char", cg->out); break;
+        case STYPE_I8:     fputs("int8_t", cg->out); break;
+        case STYPE_I16:    fputs("int16_t", cg->out); break;
+        case STYPE_I32:    fputs("int32_t", cg->out); break;
+        case STYPE_I64:    fputs("int64_t", cg->out); break;
+        case STYPE_U8:     fputs("uint8_t", cg->out); break;
+        case STYPE_U16:    fputs("uint16_t", cg->out); break;
+        case STYPE_U32:    fputs("uint32_t", cg->out); break;
+        case STYPE_U64:    fputs("uint64_t", cg->out); break;
+        case STYPE_F32:    fputs("float", cg->out); break;
+        case STYPE_F64:    fputs("double", cg->out); break;
+        case STYPE_STRING: fputs("const char *", cg->out); break;
+        default:           fputs("int32_t", cg->out); break;
+    }
+}
+
+// Émet le type C11 complet correspondant à un TypeExpr (y compris *T, ?T, ?*T).
 static void emit_c_type(Codegen *cg, const TypeExpr *type) {
     if (type == NULL) {
         fputs("int32_t", cg->out);
@@ -139,6 +214,16 @@ static void emit_c_type(Codegen *cg, const TypeExpr *type) {
     if (type->kind == TYPE_POINTER) {
         emit_c_type(cg, type->as.modifier.inner);
         fputs("*", cg->out);
+        return;
+    }
+    if (type->kind == TYPE_OPTIONAL) {
+        const TypeExpr *inner = type->as.modifier.inner;
+        if (inner != NULL && inner->kind == TYPE_POINTER) {
+            // ?*T se compile directement en T* sans struct supplémentaire
+            emit_c_type(cg, inner);
+        } else {
+            fprintf(cg->out, "CrxOpt_%s", opt_suffix(type_expr_kind(inner)));
+        }
         return;
     }
 
@@ -186,6 +271,44 @@ static const char *c_op_str(TokenKind op) {
         case TOKEN_BANG:      return "!";
         default:              return "?";
     }
+}
+
+// Émet les définitions C11 des types optionnels `CrxOpt_<T>` et de leurs helpers `crx_unwrap_*`.
+static void emit_optional_helpers(FILE *out) {
+    static const struct {
+        const char *suffix;
+        const char *c_type;
+    } OPT_TYPES[] = {
+        { "bool",   "bool" },
+        { "char",   "char" },
+        { "i8",     "int8_t" },
+        { "i16",    "int16_t" },
+        { "i32",    "int32_t" },
+        { "i64",    "int64_t" },
+        { "u8",     "uint8_t" },
+        { "u16",    "uint16_t" },
+        { "u32",    "uint32_t" },
+        { "u64",    "uint64_t" },
+        { "f32",    "float" },
+        { "f64",    "double" },
+        { "String", "const char *" },
+    };
+
+    fputs("// Helpers Null-Safety (?T et ?*T)\n", out);
+    fputs("static inline void *crx_unwrap_ptr(void *opt, void *fallback) {\n", out);
+    fputs("    return (opt != NULL) ? opt : fallback;\n", out);
+    fputs("}\n", out);
+
+    size_t n = sizeof(OPT_TYPES) / sizeof(OPT_TYPES[0]);
+    for (size_t i = 0; i < n; i++) {
+        fprintf(out, "typedef struct { bool has_value; %s value; } CrxOpt_%s;\n",
+                OPT_TYPES[i].c_type, OPT_TYPES[i].suffix);
+        fprintf(out, "static inline %s crx_unwrap_%s(CrxOpt_%s opt, %s fallback) {\n",
+                OPT_TYPES[i].c_type, OPT_TYPES[i].suffix, OPT_TYPES[i].suffix, OPT_TYPES[i].c_type);
+        fputs("    return opt.has_value ? opt.value : fallback;\n", out);
+        fputs("}\n", out);
+    }
+    fputs("\n", out);
 }
 
 // =========================================================================
@@ -299,6 +422,67 @@ static void emit_print_call(Codegen *cg, const Expr *call_expr) {
 // Génération des Expressions et des Instructions (Statements)
 // =========================================================================
 
+static void emit_expr(Codegen *cg, const Expr *expr);
+
+// Émet `expr` en l'enveloppant dans `CrxOpt_<T>` si `expected` est un `?T` non-pointeur.
+static void emit_expr_for_type(Codegen *cg, const Expr *expr, const TypeExpr *expected) {
+    if (expected != NULL && expected->kind == TYPE_OPTIONAL) {
+        const TypeExpr *inner = expected->as.modifier.inner;
+        if (inner != NULL && inner->kind == TYPE_POINTER) {
+            // ?*T : `none` -> NULL, sinon expression directe
+            if (expr->kind == EXPR_NONE) {
+                fputs("NULL", cg->out);
+            } else {
+                emit_expr(cg, expr);
+            }
+            return;
+        }
+
+        const char *suf = opt_suffix(type_expr_kind(inner));
+        if (expr->kind == EXPR_NONE) {
+            fprintf(cg->out, "((CrxOpt_%s){ .has_value = false })", suf);
+            return;
+        }
+        if (expr->resolved_type != NULL && expr->resolved_type->kind != STYPE_OPTIONAL) {
+            fprintf(cg->out, "((CrxOpt_%s){ .has_value = true, .value = (", suf);
+            emit_expr(cg, expr);
+            fputs(") })", cg->out);
+            return;
+        }
+    }
+
+    emit_expr(cg, expr);
+}
+
+// Émet `expr` en l'enveloppant dans `CrxOpt_<T>` selon un SemaType attendu (pour affectations).
+static void emit_expr_for_sema_type(Codegen *cg, const Expr *expr, const SemaType *expected) {
+    if (expected != NULL && expected->kind == STYPE_OPTIONAL) {
+        if (expected->inner != NULL && expected->inner->kind == STYPE_POINTER) {
+            if (expr->kind == EXPR_NONE) {
+                fputs("NULL", cg->out);
+            } else {
+                emit_expr(cg, expr);
+            }
+            return;
+        }
+        if (expected->inner != NULL) {
+            const char *suf = opt_suffix(expected->inner->kind);
+            if (expr->kind == EXPR_NONE) {
+                fprintf(cg->out, "((CrxOpt_%s){ .has_value = false })", suf);
+                return;
+            }
+            if (expr->resolved_type != NULL && expr->resolved_type->kind != STYPE_OPTIONAL) {
+                fprintf(cg->out, "((CrxOpt_%s){ .has_value = true, .value = (", suf);
+                emit_expr(cg, expr);
+                fputs(") })", cg->out);
+                return;
+            }
+        }
+    }
+
+    emit_expr(cg, expr);
+}
+
 // Émet le code C correspondant à une expression Crux.
 static void emit_expr(Codegen *cg, const Expr *expr) {
     if (expr == NULL) {
@@ -334,17 +518,27 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             fputs(")", cg->out);
             break;
 
-        case EXPR_CALL:
+        case EXPR_CALL: {
+            const OpDecl *callee_op = NULL;
+            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT) {
+                Token name = expr->as.call.callee->as.literal.token;
+                callee_op = cg_find_op(cg, name.start, name.length);
+            }
+
             emit_expr(cg, expr->as.call.callee);
             fputs("(", cg->out);
             for (size_t i = 0; i < expr->as.call.arg_count; i++) {
                 if (i > 0) {
                     fputs(", ", cg->out);
                 }
-                emit_expr(cg, expr->as.call.args[i]);
+                const TypeExpr *param_type = (callee_op != NULL && i < callee_op->param_count)
+                                                 ? callee_op->params[i].type
+                                                 : NULL;
+                emit_expr_for_type(cg, expr->as.call.args[i], param_type);
             }
             fputs(")", cg->out);
             break;
+        }
 
         case EXPR_CAST:
             fputs("((", cg->out);
@@ -353,6 +547,26 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             emit_expr(cg, expr->as.cast.expr);
             fputs("))", cg->out);
             break;
+
+        case EXPR_OR_ELSE: {
+            const SemaType *opt_t = expr->as.or_else.optional_expr->resolved_type;
+            if (opt_t != NULL && opt_t->inner != NULL && opt_t->inner->kind == STYPE_POINTER) {
+                fputs("((", cg->out);
+                emit_sema_c_type(cg, opt_t->inner);
+                fputs(")crx_unwrap_ptr(", cg->out);
+                emit_expr(cg, expr->as.or_else.optional_expr);
+                fputs(", ", cg->out);
+                emit_expr(cg, expr->as.or_else.fallback_expr);
+                fputs("))", cg->out);
+            } else if (opt_t != NULL && opt_t->inner != NULL) {
+                fprintf(cg->out, "crx_unwrap_%s(", opt_suffix(opt_t->inner->kind));
+                emit_expr(cg, expr->as.or_else.optional_expr);
+                fputs(", ", cg->out);
+                emit_expr(cg, expr->as.or_else.fallback_expr);
+                fputs(")", cg->out);
+            }
+            break;
+        }
     }
 }
 
@@ -400,7 +614,15 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             emit_token(cg, stmt->as.var_decl.name);
             if (stmt->as.var_decl.init != NULL) {
                 fputs(" = ", cg->out);
-                emit_expr(cg, stmt->as.var_decl.init);
+                emit_expr_for_type(cg, stmt->as.var_decl.init, stmt->as.var_decl.type);
+            } else if (stmt->as.var_decl.type->kind == TYPE_OPTIONAL) {
+                // Un optionnel non initialisé démarre proprement à `none`
+                const TypeExpr *inner = stmt->as.var_decl.type->as.modifier.inner;
+                if (inner != NULL && inner->kind == TYPE_POINTER) {
+                    fputs(" = NULL", cg->out);
+                } else {
+                    fprintf(cg->out, " = { .has_value = false }");
+                }
             }
             fputs(";\n", cg->out);
             break;
@@ -410,7 +632,7 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             emit_indent(cg);
             emit_expr(cg, stmt->as.assign.target);
             fprintf(cg->out, " %s ", c_op_str(stmt->as.assign.op));
-            emit_expr(cg, stmt->as.assign.value);
+            emit_expr_for_sema_type(cg, stmt->as.assign.value, stmt->as.assign.target->resolved_type);
             fputs(";\n", cg->out);
             break;
 
@@ -474,7 +696,7 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             fputs("return", cg->out);
             if (stmt->as.return_stmt.value != NULL) {
                 fputs(" ", cg->out);
-                emit_expr(cg, stmt->as.return_stmt.value);
+                emit_expr_for_type(cg, stmt->as.return_stmt.value, cg->current_return_type);
             }
             fputs(";\n", cg->out);
             break;
@@ -544,6 +766,8 @@ static void emit_op_signature(Codegen *cg, const OpDecl *op) {
 // Traduit tout un Program Crux en un fichier source C11 autonome.
 bool codegen_emit_c(const Program *program, FILE *out) {
     Codegen cg;
+    cg.program = program;
+    cg.current_return_type = NULL;
     cg.out = out;
     cg.indent = 0;
     cg.scope = NULL;
@@ -551,8 +775,11 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     fputs("// Code C11 généré automatiquement par le compilateur Crux\n", out);
     fputs("#include <inttypes.h>\n", out);
     fputs("#include <stdbool.h>\n", out);
+    fputs("#include <stddef.h>\n", out);
     fputs("#include <stdint.h>\n", out);
     fputs("#include <stdio.h>\n\n", out);
+
+    emit_optional_helpers(out);
 
     // 1. Prototypes des fonctions (hors main)
     for (size_t i = 0; i < program->op_count; i++) {
@@ -566,6 +793,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     // 2. Définitions complètes de chaque fonction `op`
     for (size_t i = 0; i < program->op_count; i++) {
         const OpDecl *op = program->ops[i];
+        cg.current_return_type = op->return_type;
         emit_op_signature(&cg, op);
         fputs(" {\n", out);
 

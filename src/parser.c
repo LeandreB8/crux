@@ -414,9 +414,23 @@ static Expr *parse_or(Parser *p) {
     return left;
 }
 
+// Analyse l'opérateur de déballage optionnel `maybe else fallback` (plus basse priorité).
+static Expr *parse_or_else(Parser *p) {
+    Expr *expr = parse_or(p);
+    while (check(p, TOKEN_ELSE)) {
+        Token kw = advance(p);
+        Expr *fallback = parse_or(p);
+        Expr *node = new_expr(p, EXPR_OR_ELSE, kw);
+        node->as.or_else.optional_expr = expr;
+        node->as.or_else.fallback_expr = fallback;
+        expr = node;
+    }
+    return expr;
+}
+
 // Point d'entrée pour analyser n'importe quelle expression.
 static Expr *parse_expr(Parser *p) {
-    return parse_or(p);
+    return parse_or_else(p);
 }
 
 // =========================================================================

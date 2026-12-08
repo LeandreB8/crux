@@ -164,4 +164,76 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette un pointeur *T non initialisé"
 
+# 13. Phase 2.2 : Null-Safety (?T, ?*T, none, else) end-to-end
+cat > "$tmp_file" << 'EOF'
+op ?i32 safe_div(i32 a, i32 b) {
+    if (b == 0) {
+        return none
+    }
+    return a / b
+}
+
+op i32 main(List<String> args) {
+    var ?i32 a = safe_div(20, 4)
+    var ?i32 b = safe_div(20, 0)
+    var i32 r1 = a else -1
+    var i32 r2 = b else 99
+
+    var i32 fallback = 7
+    var ?*i32 maybe_ptr = none
+    var *i32 safe_ptr = maybe_ptr else &fallback
+    var i32 r3 = *safe_ptr
+
+    print("r1={r1} r2={r2} r3={r3}\n")
+    return 0
+}
+EOF
+run_opt=$(./crux run "$tmp_file")
+if [[ "$run_opt" != "r1=5 r2=99 r3=7" ]]; then
+    echo "FAIL: sortie inattendue pour Null-Safety : '$run_opt'"
+    exit 1
+fi
+echo "PASS: crux run Null-Safety (?i32, ?*i32, none, else) -> '$run_opt'"
+
+# 14. Phase 2.2 : doit rejeter `var i32 x = none`
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 x = none
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter var i32 x = none"
+    exit 1
+fi
+echo "PASS: sema rejette var i32 x = none"
+
+# 15. Phase 2.2 : doit rejeter l'usage direct d'un ?i32 sans `else`
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var ?i32 x = 5
+    var i32 y = x + 1
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter x + 1 sur ?i32"
+    exit 1
+fi
+echo "PASS: sema rejette l'usage direct d'un ?i32 sans else"
+
+# 16. Phase 2.2 : doit rejeter le déréférencement direct d'un ?*i32 sans `else`
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var ?*i32 p = none
+    var i32 v = *p
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter *p sur ?*i32"
+    exit 1
+fi
+echo "PASS: sema rejette *p sur ?*i32 sans else"
+
 echo "=== Tous les tests sont passés ==="

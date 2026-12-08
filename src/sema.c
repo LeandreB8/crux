@@ -92,6 +92,7 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
         case STYPE_LIST_STRING:   snprintf(buf, buf_size, "List<String>"); break;
         case STYPE_INT_UNTYPED:   snprintf(buf, buf_size, "entier"); break;
         case STYPE_FLOAT_UNTYPED: snprintf(buf, buf_size, "flottant"); break;
+        case STYPE_NONE:          snprintf(buf, buf_size, "none"); break;
         case STYPE_POINTER: {
             char inner_buf[128];
             sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
@@ -163,6 +164,13 @@ static bool types_compatible(const SemaType *expected, const SemaType *actual) {
     }
     if (actual->kind == STYPE_FLOAT_UNTYPED && is_concrete_float(expected)) {
         return true;
+    }
+    // Un optionnel `?T` accepte `none` ainsi que toute valeur compatible avec `T`.
+    if (expected->kind == STYPE_OPTIONAL) {
+        if (actual->kind == STYPE_NONE) {
+            return true;
+        }
+        return types_compatible(expected->inner, actual);
     }
     return false;
 }
@@ -281,6 +289,15 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return make_wrapped_type(s->arena, STYPE_POINTER, inner);
+    }
+
+    if (type->kind == TYPE_OPTIONAL) {
+        SemaType *inner = resolve_type(s, type->as.modifier.inner);
+        if (inner->kind == STYPE_VOID) {
+            sema_error(s, type->line, type->col, "un optionnel '?void' est interdit en Crux");
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        return make_wrapped_type(s->arena, STYPE_OPTIONAL, inner);
     }
 
     if (type->kind == TYPE_SIMPLE) {
@@ -534,7 +551,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             break;
 
         case EXPR_NONE:
-            sema_error(s, expr->line, expr->col, "'none' nécessite un type ?T (Brique 2.2)");
+            result = make_simple_type(s->arena, STYPE_NONE);
             break;
 
         case EXPR_IDENT: {
@@ -637,6 +654,36 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             } else {
                 result = target;
             }
+            break;
+        }
+
+        case EXPR_OR_ELSE: {
+            SemaType *opt_type = check_expr(s, expr->as.or_else.optional_expr);
+            SemaType *fb_type = check_expr(s, expr->as.or_else.fallback_expr);
+            if (is_error_type(opt_type) || is_error_type(fb_type)) {
+                break;
+            }
+            if (opt_type->kind != STYPE_OPTIONAL) {
+                char o_s[64], buf[256];
+                sema_type_format(opt_type, o_s, sizeof(o_s));
+                snprintf(buf, sizeof(buf),
+                         "l'opérateur 'else' exige un type optionnel ?T à gauche (trouvé '%s')",
+                         o_s);
+                sema_error(s, expr->line, expr->col, buf);
+                break;
+            }
+            if (!types_compatible(opt_type->inner, fb_type)) {
+                char exp_s[64], fb_s[64], buf[256];
+                sema_type_format(opt_type->inner, exp_s, sizeof(exp_s));
+                sema_type_format(fb_type, fb_s, sizeof(fb_s));
+                snprintf(buf, sizeof(buf),
+                         "valeur de secours après 'else' incompatible : '%s' attendu, '%s' trouvé",
+                         exp_s, fb_s);
+                sema_error(s, expr->as.or_else.fallback_expr->line,
+                           expr->as.or_else.fallback_expr->col, buf);
+                break;
+            }
+            result = opt_type->inner;
             break;
         }
     }

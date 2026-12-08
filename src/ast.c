@@ -116,6 +116,11 @@ static void print_expr(const Expr *expr, int indent) {
             printf(")\n");
             print_expr(expr->as.cast.expr, indent + 1);
             break;
+        case EXPR_OR_ELSE:
+            printf("OrElse\n");
+            print_expr(expr->as.or_else.optional_expr, indent + 1);
+            print_expr(expr->as.or_else.fallback_expr, indent + 1);
+            break;
     }
 }
 
