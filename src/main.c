@@ -3,6 +3,7 @@
 #include "arena.h"
 #include "ast.h"
 #include "codegen.h"
+#include "fmt.h"
 #include "lexer.h"
 #include "lsp.h"
 #include "parser.h"
@@ -25,6 +26,7 @@ static void print_usage(void) {
     printf("  crux emit-c <fichier.crx>  Affiche le code C11 généré (debug)\n");
     printf("  crux lex <fichier.crx>     Affiche les tokens du fichier (debug)\n");
     printf("  crux parse <fichier.crx>   Affiche l'AST du fichier (debug)\n");
+    printf("  crux fmt <fichier.crx>     Formate le fichier source Crux en place\n");
     printf("  crux lsp                   Lance le serveur LSP (VS Code / IDE)\n");
     printf("  crux --version             Affiche la version de Crux\n");
 }
@@ -417,6 +419,27 @@ static int run_build_or_run_command(const char *path, bool run_after,
     return (run_status == 0) ? 0 : 1;
 }
 
+// Formate un fichier `.crx` en place avec `crux fmt <fichier.crx>`.
+static int run_fmt_command(const char *path) {
+    char *source = read_file(path);
+    if (source == NULL) {
+        return 1;
+    }
+    char *formatted = crux_format_source(source);
+    free(source);
+    FILE *f = fopen(path, "wb");
+    if (f == NULL) {
+        fprintf(stderr, "Erreur: impossible d'écrire dans '%s'.\n", path);
+        free(formatted);
+        return 1;
+    }
+    fwrite(formatted, 1, strlen(formatted), f);
+    fclose(f);
+    free(formatted);
+    printf("[crux] %s formaté\n", path);
+    return 0;
+}
+
 // Point d'entrée principal du CLI `crux`.
 int main(int argc, char **argv) {
     if (argc < 2) {
@@ -457,6 +480,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(cmd, "emit-c") == 0) {
         return run_emit_c_command(path);
+    }
+    if (strcmp(cmd, "fmt") == 0) {
+        return run_fmt_command(path);
     }
     if (strcmp(cmd, "build") == 0) {
         return run_build_or_run_command(path, false, argc - 3, argv + 3);

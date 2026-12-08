@@ -59,7 +59,7 @@ op i32 main(List<String> args) {
     if (p.get_hp() > 0) {
         print("{p}\n")
     }
-    else {
+    else {    
         print("KO\n")
     }
 
@@ -78,6 +78,7 @@ op i32 main(List<String> args) {
         var List<i32> tmp = List<i32>()
         tmp.push(val)
     }
+    
 
     return 0
 }

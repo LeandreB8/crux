@@ -1254,7 +1254,9 @@ payload = b"".join([
     pack({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file:///test.crx", "text": src}}}),
     pack({"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {"textDocument": {"uri": "file:///test.crx"}, "position": {"line": 5, "character": 24}}}),
     pack({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file:///test.crx"}, "position": {"line": 0, "character": 7}}}),
-    pack({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None}),
+    pack({"jsonrpc": "2.0", "id": 4, "method": "textDocument/documentSymbol", "params": {"textDocument": {"uri": "file:///test.crx"}}}),
+    pack({"jsonrpc": "2.0", "id": 5, "method": "textDocument/formatting", "params": {"textDocument": {"uri": "file:///test.crx"}}}),
+    pack({"jsonrpc": "2.0", "id": 6, "method": "shutdown", "params": None}),
     pack({"jsonrpc": "2.0", "method": "exit", "params": None}),
 ])
 
@@ -1263,6 +1265,8 @@ out = res.stdout.decode("utf-8")
 assert "publishDiagnostics" in out, "Missing publishDiagnostics"
 assert "Idle" in out and "Running" in out, "Missing enum completion"
 assert "enum State" in out, "Missing hover info"
+assert '"name":"main"' in out, "Missing documentSymbol"
+assert '"newText":' in out, "Missing formatting edit"
 print("LSP_OK")
 PYEOF
 )
@@ -1270,6 +1274,23 @@ if [[ "$lsp_out" != "LSP_OK" ]]; then
     echo "FAIL: test crux lsp échoué : '$lsp_out'"
     exit 1
 fi
-echo "PASS: crux lsp (initialize, diagnostics temps réel, completion enum, hover)"
+echo "PASS: crux lsp (initialize, diagnostics, completion, hover, outline, formatting)"
+
+# 60. Phase 5 : Formateur automatique `crux fmt` (indentation 4 espaces + `else` sur nouvelle ligne)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+if (true) {
+print("a\n")
+} else {
+print("b\n")
+}
+return 0
+}
+EOF
+./crux fmt "$tmp_file" >/dev/null
+grep -q "^    if (true) {" "$tmp_file"
+grep -q "^    else {" "$tmp_file"
+grep -q "^        print(\"a\\\\n\")" "$tmp_file"
+echo "PASS: crux fmt formate indentation 4 espaces et coupe '} else {'"
 
 echo "=== Tous les tests sont passés ==="

@@ -31,21 +31,33 @@ function requestLsp(method, params) {
     });
 }
 
-// Localise le binaire `crux` (config utilisateur, puis racine du projet, puis PATH).
+// Localise le binaire `crux` en résolvant les liens symboliques (`fs.realpathSync`).
 function findCruxBinary(context) {
     const cfg = vscode.workspace.getConfiguration('crux').get('compilerPath');
     if (cfg && fs.existsSync(cfg)) return cfg;
-    const localBin = path.resolve(context.extensionPath, '..', '..', 'crux');
-    if (fs.existsSync(localBin)) return localBin;
+    try {
+        const realExt = fs.realpathSync(context.extensionPath);
+        const localBin = path.resolve(realExt, '..', '..', 'crux');
+        if (fs.existsSync(localBin)) return localBin;
+    } catch (_) {}
+    if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+        const wsBin = path.join(vscode.workspace.workspaceFolders[0].uri.fsPath, 'crux');
+        if (fs.existsSync(wsBin)) return wsBin;
+    }
     return 'crux';
 }
 
 function activate(context) {
+    const out = vscode.window.createOutputChannel('Crux LSP');
     const diagnostics = vscode.languages.createDiagnosticCollection('crux');
-    context.subscriptions.push(diagnostics);
+    context.subscriptions.push(out, diagnostics);
 
     const bin = findCruxBinary(context);
+    out.appendLine(`[crux-lsp] Démarrage : ${bin} lsp`);
     lspProc = spawn(bin, ['lsp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    lspProc.on('error', (err) => {
+        out.appendLine(`[crux-lsp] Erreur de lancement (${bin}): ${err.message}`);
+    });
 
     lspProc.stdout.on('data', (chunk) => {
         recvBuffer = Buffer.concat([recvBuffer, chunk]);
@@ -80,9 +92,7 @@ function activate(context) {
                     });
                     diagnostics.set(uri, list);
                 }
-            } catch (_) {
-                // Ignore un paquet JSON incomplet
-            }
+            } catch (_) {}
         }
     });
 
@@ -105,13 +115,26 @@ function activate(context) {
         }
     };
 
+    const changeTimers = new Map();
+    const syncDocDebounced = (doc) => {
+        if (doc.languageId !== 'crux') return;
+        const key = doc.uri.toString();
+        if (changeTimers.has(key)) clearTimeout(changeTimers.get(key));
+        // Attend 350 ms après la dernière frappe avant de recalculer les erreurs
+        changeTimers.set(key, setTimeout(() => {
+            changeTimers.delete(key);
+            syncDoc(doc, 'textDocument/didChange');
+        }, 350));
+    };
+
     vscode.workspace.textDocuments.forEach((doc) => syncDoc(doc, 'textDocument/didOpen'));
     context.subscriptions.push(
         vscode.workspace.onDidOpenTextDocument((doc) => syncDoc(doc, 'textDocument/didOpen')),
-        vscode.workspace.onDidChangeTextDocument((e) => syncDoc(e.document, 'textDocument/didChange'))
+        vscode.workspace.onDidChangeTextDocument((e) => syncDocDebounced(e.document)),
+        vscode.workspace.onDidSaveTextDocument((doc) => syncDoc(doc, 'textDocument/didChange'))
     );
 
-    // Autocomplétion contextuelle via `crux lsp`
+    // 1. Autocomplétion contextuelle via `crux lsp`
     context.subscriptions.push(
         vscode.languages.registerCompletionItemProvider('crux', {
             async provideCompletionItems(document, position) {
@@ -129,7 +152,7 @@ function activate(context) {
         }, '.')
     );
 
-    // Hover (survol de la souris) via `crux lsp`
+    // 2. Hover (documentation au survol de la souris)
     context.subscriptions.push(
         vscode.languages.registerHoverProvider('crux', {
             async provideHover(document, position) {
@@ -139,6 +162,76 @@ function activate(context) {
                 });
                 if (!res || !res.contents || !res.contents.value) return null;
                 return new vscode.Hover(new vscode.MarkdownString(res.contents.value));
+            }
+        })
+    );
+
+    // 3. Go to Definition (Ctrl+Clic)
+    context.subscriptions.push(
+        vscode.languages.registerDefinitionProvider('crux', {
+            async provideDefinition(document, position) {
+                const res = await requestLsp('textDocument/definition', {
+                    textDocument: { uri: document.uri.toString() },
+                    position: { line: position.line, character: position.character }
+                });
+                if (!res || !res.uri || !res.range) return null;
+                const range = new vscode.Range(
+                    res.range.start.line, res.range.start.character,
+                    res.range.end.line, res.range.end.character
+                );
+                return new vscode.Location(vscode.Uri.parse(res.uri), range);
+            }
+        })
+    );
+
+    // 4. Outline (plan des symboles dans la barre latérale)
+    context.subscriptions.push(
+        vscode.languages.registerDocumentSymbolProvider('crux', {
+            async provideDocumentSymbols(document) {
+                const items = await requestLsp('textDocument/documentSymbol', {
+                    textDocument: { uri: document.uri.toString() }
+                });
+                if (!Array.isArray(items)) return [];
+                return items.map((s) => {
+                    const r = new vscode.Range(s.range.start.line, s.range.start.character, s.range.end.line, s.range.end.character);
+                    const sr = new vscode.Range(s.selectionRange.start.line, s.selectionRange.start.character, s.selectionRange.end.line, s.selectionRange.end.character);
+                    return new vscode.DocumentSymbol(s.name, '', s.kind || vscode.SymbolKind.Function, r, sr);
+                });
+            }
+        })
+    );
+
+    // 5. Signature Help (pop-up des paramètres pendant la frappe de `foo(`)
+    context.subscriptions.push(
+        vscode.languages.registerSignatureHelpProvider('crux', {
+            async provideSignatureHelp(document, position) {
+                const res = await requestLsp('textDocument/signatureHelp', {
+                    textDocument: { uri: document.uri.toString() },
+                    position: { line: position.line, character: position.character }
+                });
+                if (!res || !Array.isArray(res.signatures) || res.signatures.length === 0) return null;
+                const help = new vscode.SignatureHelp();
+                help.signatures = res.signatures.map((s) => new vscode.SignatureInformation(s.label));
+                help.activeSignature = res.activeSignature || 0;
+                help.activeParameter = res.activeParameter || 0;
+                return help;
+            }
+        }, '(', ',')
+    );
+
+    // 6. Formatage automatique (Shift+Alt+F / Format On Save) via `crux fmt`
+    context.subscriptions.push(
+        vscode.languages.registerDocumentFormattingEditProvider('crux', {
+            async provideDocumentFormattingEdits(document) {
+                const edits = await requestLsp('textDocument/formatting', {
+                    textDocument: { uri: document.uri.toString() }
+                });
+                if (!Array.isArray(edits) || edits.length === 0) return [];
+                const fullRange = new vscode.Range(
+                    document.positionAt(0),
+                    document.positionAt(document.getText().length)
+                );
+                return [vscode.TextEdit.replace(fullRange, edits[0].newText)];
             }
         })
     );

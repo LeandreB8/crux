@@ -3,6 +3,7 @@
 #include "lsp.h"
 #include "arena.h"
 #include "ast.h"
+#include "fmt.h"
 #include "parser.h"
 #include "sema.h"
 
@@ -507,13 +508,133 @@ static bool get_word_at(const char *src, long target_line, long target_col,
     const char *e = p;
     while (*e != '\0' && (isalnum((unsigned char)*e) || *e == '_')) e++;
     size_t len = (size_t)(e - s);
-    if (len == 0 || len >= out_sz) return false;
+    if (len == 0) {
+        // Permet aussi le hover sur les modificateurs préfixes `?`, `!`, `*`
+        if (*p == '?' || *p == '!' || *p == '*') {
+            out[0] = *p;
+            out[1] = '\0';
+            return true;
+        }
+        if (p > line_start && (p[-1] == '?' || p[-1] == '!' || p[-1] == '*')) {
+            out[0] = p[-1];
+            out[1] = '\0';
+            return true;
+        }
+        return false;
+    }
+    if (len >= out_sz) return false;
     memcpy(out, s, len);
     out[len] = '\0';
     return true;
 }
 
-// Répond à `textDocument/hover` avec la documentation du symbole survolé.
+// Formate un TypeExpr syntaxique dans un StrBuf (pour affichage riche dans le Hover).
+static void sb_append_type_expr(StrBuf *sb, const TypeExpr *t) {
+    if (t == NULL) { sb_append(sb, "?"); return; }
+    switch (t->kind) {
+        case TYPE_SIMPLE:
+            sb_append_n(sb, t->as.simple.name.start, t->as.simple.name.length);
+            break;
+        case TYPE_GENERIC:
+            sb_append_n(sb, t->as.generic.name.start, t->as.generic.name.length);
+            sb_append(sb, "<");
+            for (size_t i = 0; i < t->as.generic.arg_count; i++) {
+                if (i > 0) sb_append(sb, ", ");
+                sb_append_type_expr(sb, t->as.generic.type_args[i]);
+            }
+            sb_append(sb, ">");
+            break;
+        case TYPE_POINTER:
+            sb_append(sb, "*");
+            sb_append_type_expr(sb, t->as.modifier.inner);
+            break;
+        case TYPE_OPTIONAL:
+            sb_append(sb, "?");
+            sb_append_type_expr(sb, t->as.modifier.inner);
+            break;
+        case TYPE_FALLIBLE:
+            sb_append(sb, "!");
+            sb_append_type_expr(sb, t->as.modifier.inner);
+            break;
+    }
+}
+
+// Cherche une déclaration locale `var`/`const` portant le nom `word` dans un Stmt.
+static bool find_var_decl_in_stmt(const Stmt *stmt, const char *word, StrBuf *out) {
+    if (stmt == NULL) return false;
+    switch (stmt->kind) {
+        case STMT_VAR_DECL:
+            if (strlen(word) == stmt->as.var_decl.name.length &&
+                memcmp(word, stmt->as.var_decl.name.start, stmt->as.var_decl.name.length) == 0) {
+                sb_append(out, stmt->as.var_decl.is_const ? "const " : "var ");
+                sb_append_type_expr(out, stmt->as.var_decl.type);
+                sb_append(out, " ");
+                sb_append_n(out, stmt->as.var_decl.name.start, stmt->as.var_decl.name.length);
+                return true;
+            }
+            return false;
+        case STMT_BLOCK:
+            for (size_t i = 0; i < stmt->as.block.count; i++) {
+                if (find_var_decl_in_stmt(stmt->as.block.stmts[i], word, out)) return true;
+            }
+            return false;
+        case STMT_MEM:
+            return find_var_decl_in_stmt(stmt->as.mem_stmt.body, word, out);
+        case STMT_IF:
+            return find_var_decl_in_stmt(stmt->as.if_stmt.then_branch, word, out) ||
+                   find_var_decl_in_stmt(stmt->as.if_stmt.else_branch, word, out);
+        case STMT_FOR_RANGE:
+            if (strlen(word) == stmt->as.for_range.var_name.length &&
+                memcmp(word, stmt->as.for_range.var_name.start, stmt->as.for_range.var_name.length) == 0) {
+                sb_append(out, "for var ");
+                sb_append_type_expr(out, stmt->as.for_range.var_type);
+                sb_append(out, " ");
+                sb_append_n(out, stmt->as.for_range.var_name.start, stmt->as.for_range.var_name.length);
+                return true;
+            }
+            return find_var_decl_in_stmt(stmt->as.for_range.body, word, out);
+        case STMT_FOR_IN:
+            if (strlen(word) == stmt->as.for_in.var_name.length &&
+                memcmp(word, stmt->as.for_in.var_name.start, stmt->as.for_in.var_name.length) == 0) {
+                sb_append(out, "for var ");
+                sb_append_type_expr(out, stmt->as.for_in.var_type);
+                sb_append(out, " ");
+                sb_append_n(out, stmt->as.for_in.var_name.start, stmt->as.for_in.var_name.length);
+                return true;
+            }
+            return find_var_decl_in_stmt(stmt->as.for_in.body, word, out);
+        case STMT_FOR_COND:
+            return find_var_decl_in_stmt(stmt->as.for_cond.body, word, out);
+        case STMT_FOR_INF:
+            return find_var_decl_in_stmt(stmt->as.for_inf.body, word, out);
+        case STMT_SWITCH:
+            for (size_t i = 0; i < stmt->as.switch_stmt.case_count; i++) {
+                if (find_var_decl_in_stmt(stmt->as.switch_stmt.cases[i].body, word, out)) return true;
+            }
+            return find_var_decl_in_stmt(stmt->as.switch_stmt.default_body, word, out);
+        default:
+            return false;
+    }
+}
+
+// Formate une signature `op Ret nom(Type p1, ...)` dans `out`.
+static void sb_append_op_sig(StrBuf *out, const OpDecl *op) {
+    if (op->is_extern) sb_append(out, "extern \"C\" ");
+    sb_append(out, "op ");
+    sb_append_type_expr(out, op->return_type);
+    sb_append(out, " ");
+    sb_append_n(out, op->name.start, op->name.length);
+    sb_append(out, "(");
+    for (size_t i = 0; i < op->param_count; i++) {
+        if (i > 0) sb_append(out, ", ");
+        sb_append_type_expr(out, op->params[i].type);
+        sb_append(out, " ");
+        sb_append_n(out, op->params[i].name.start, op->params[i].name.length);
+    }
+    sb_append(out, ")");
+}
+
+// Répond à `textDocument/hover` avec une documentation riche pour tout mot-clé, type ou symbole.
 static void lsp_handle_hover(long id, const char *source, long line, long col) {
     char word[128];
     if (source == NULL || !get_word_at(source, line, col, word, sizeof(word))) {
@@ -523,12 +644,74 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
         return;
     }
 
-    char info[256] = {0};
-    if (strcmp(word, "print") == 0) snprintf(info, sizeof(info), "op void print(String s)");
-    else if (strcmp(word, "input") == 0) snprintf(info, sizeof(info), "op !String input()");
-    else if (strcmp(word, "error") == 0) snprintf(info, sizeof(info), "op Error error(String msg)");
-    else if (strcmp(word, "fs") == 0) snprintf(info, sizeof(info), "module fs { read, write, exists }");
-    else {
+    StrBuf sig = {0};
+    const char *doc = NULL;
+
+    // 1. Documentation des mots-clés, types primitifs, collections et built-ins
+    static const struct { const char *kw; const char *code; const char *desc; } DOCS[] = {
+        { "?",          "modificateur ?T / ?*T",    "Type optionnel (Null-Safety) : contient une valeur de type `T` ou `none`. Déballage sûr avec `else`." },
+        { "!",          "modificateur !T / op !",   "Type de retour faillible `!T` (géré avec `catch err { ... }`), ou négation booléenne `!cond`." },
+        { "*",          "modificateur *T / op *",   "Pointeur garanti non-nul `*T` (adresse avec `&x`, déréférencement `*ptr`), ou multiplication." },
+        { "i8",         "type primitif i8",         "Entier signé 8 bits (-128 .. 127)." },
+        { "i16",        "type primitif i16",        "Entier signé 16 bits (-32 768 .. 32 767)." },
+        { "i32",        "type primitif i32",        "Entier signé 32 bits." },
+        { "i64",        "type primitif i64",        "Entier signé 64 bits." },
+        { "u8",         "type primitif u8",         "Entier non signé 8 bits (0 .. 255)." },
+        { "u16",        "type primitif u16",        "Entier non signé 16 bits (0 .. 65 535)." },
+        { "u32",        "type primitif u32",        "Entier non signé 32 bits." },
+        { "u64",        "type primitif u64",        "Entier non signé 64 bits (utilisé par .len)." },
+        { "f32",        "type primitif f32",        "Nombre flottant IEEE 754 simple précision (32 bits)." },
+        { "f64",        "type primitif f64",        "Nombre flottant IEEE 754 double précision (64 bits)." },
+        { "bool",       "type primitif bool",       "Booléen : `true` ou `false`." },
+        { "char",       "type primitif char",       "Caractère ASCII / octet." },
+        { "void",       "type primitif void",       "Absence de valeur de retour pour une fonction `op`." },
+        { "String",     "type natif String",        "Chaîne UTF-8 sécurisée (`{ data, len }`). Propriétés : `.len` (u64), `.cstr` (*u8)." },
+        { "List",       "collection List<T>",       "Tableau dynamique typé alloué dans l'arène active. Méthodes : `.push`, `.pop`, `.peek`, `.clear`, `.is_empty`, `.len`, `[i]`." },
+        { "Dict",       "collection Dict<K, V>",    "Table de hachage générique clé → valeur. Méthodes : `.set`, `.get` (?V), `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
+        { "Set",        "collection Set<T>",        "Ensemble générique de valeurs uniques en O(1). Méthodes : `.add`, `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
+        { "Stack",      "collection Stack<T>",      "Pile LIFO typée. Méthodes : `.push`, `.pop` (?T), `.peek` (?T), `.clear`, `.is_empty`, `.len`." },
+        { "Queue",      "collection Queue<T>",      "File FIFO (buffer circulaire O(1)). Méthodes : `.push`, `.pop` (?T), `.peek` (?T), `.clear`, `.is_empty`, `.len`." },
+        { "Equatable",  "mixin standard Equatable", "Active `==` et `!=` sur un `type`. Exige `+op bool eq(Self other)`." },
+        { "Comparable", "mixin standard Comparable","Active `<`, `<=`, `>`, `>=`, `==`, `!=` sur un `type`. Exige `+op i32 cmp(Self other)`." },
+        { "var",        "mot-clé var",              "Déclare une variable mutable (`var Type nom = valeur`)." },
+        { "const",      "mot-clé const",            "Déclare une constante immuable (`const Type nom = valeur`)." },
+        { "op",         "mot-clé op",               "Déclare une fonction ou une méthode (`op Retour nom(Params) { ... }`)." },
+        { "type",       "mot-clé type",             "Déclare une classe/struct (`type Nom [: Parent] { ... }`). Membres privés par défaut, `+` pour public." },
+        { "mixin",      "mot-clé mixin",            "Déclare un bloc d'attributs/méthodes réutilisables, inclus via `use Nom`." },
+        { "use",        "mot-clé use",              "Injecte un `mixin` dans un `type` à la compilation (zéro surcoût)." },
+        { "enum",       "mot-clé enum",             "Déclare une énumération fortement typée (`enum Nom { A, B }`)." },
+        { "extend",     "mot-clé extend",           "Ajoute des méthodes à un `type` ou un type primitif (`extend i32 { ... }`)." },
+        { "static",     "mot-clé static",           "Déclare un attribut ou une méthode de classe accessible via `NomType.membre`." },
+        { "mem",        "mot-clé mem",              "Ouvre une arène mémoire locale : tout ce qui y est alloué est libéré en O(1) à la sortie du bloc." },
+        { "import",     "mot-clé import",           "Importe un module Crux (`import \"fichier.crx\"` ou `import nom`) sans doublon." },
+        { "extern",     "mot-clé extern \"C\"",     "Déclare des prototypes de fonctions C externes (FFI)." },
+        { "self",       "mot-clé self",             "Référence à l'instance courante (`*Type` dans une méthode, valeur dans `extend`)." },
+        { "none",       "valeur none",              "Absence de valeur pour un type optionnel `?T` ou `?*T`." },
+        { "catch",      "mot-clé catch",            "Gère explicitement une erreur retournée par une fonction faillible `!T`." },
+        { "switch",     "mot-clé switch",           "Branchement sans fallthrough avec vérification d'exhaustivité sur les `enum`." },
+        { "for",        "mot-clé for",              "Boucle unique de Crux : `for (i32 i in 0..n)`, `for (T x in list)`, `for (cond)`, `for ()`." },
+        { "print",      "op void print(String s)",  "Affiche une chaîne ou un `type` avec `to_s()` sans saut de ligne automatique." },
+        { "input",      "op !String input()",       "Lit une ligne depuis l'entrée standard (`stdin`) dans l'arène active." },
+        { "error",      "op Error error(String msg)","Crée une erreur typée à retourner depuis une fonction `!T`." },
+        { "fs",         "module natif fs",          "Système de fichiers : `fs.read(path) -> !String`, `fs.write(path, text) -> !void`, `fs.exists(path) -> bool`." },
+        { "len",        "propriété .len -> u64",    "Longueur en O(1) d'une `String` (octets) ou d'une collection (`List`, `Dict`, `Set`, `Stack`, `Queue`)." },
+        { "cstr",       "propriété .cstr -> *u8",   "Pointeur C terminé par `\\0` d'une `String` en zéro copie (pour FFI `extern \"C\"`)." },
+        { "type_name",  "introspection .type_name() -> String", "Renvoie le nom du `type` au moment de la compilation (coût zéro)." },
+        { "field_count","introspection .field_count() -> u64",  "Renvoie le nombre d'attributs d'instance du `type` (hérités inclus)." },
+        { "fields",     "introspection .fields() -> String",    "Renvoie la liste des noms d'attributs d'instance du `type`." },
+        { "methods",    "introspection .methods() -> String",   "Renvoie la liste des noms de méthodes du `type`." }
+    };
+
+    for (size_t i = 0; i < sizeof(DOCS) / sizeof(DOCS[0]); i++) {
+        if (strcmp(word, DOCS[i].kw) == 0) {
+            sb_append(&sig, DOCS[i].code);
+            doc = DOCS[i].desc;
+            break;
+        }
+    }
+
+    // 2. Sinon, chercher dans les symboles déclarés dans le fichier (op, type, enum, mixin, variables)
+    if (sig.len == 0) {
         Arena arena;
         arena_init(&arena, 0);
         int devnull = open("/dev/null", O_WRONLY);
@@ -540,33 +723,129 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
         dup2(saved, STDERR_FILENO);
         close(saved);
 
-        for (size_t i = 0; info[0] == '\0' && i < prog->op_count; i++) {
+        for (size_t i = 0; sig.len == 0 && i < prog->op_count; i++) {
             Token on = prog->ops[i]->name;
             if (strlen(word) == on.length && memcmp(word, on.start, on.length) == 0) {
-                snprintf(info, sizeof(info), "%sop %.*s(%zu param(s))",
-                         prog->ops[i]->is_extern ? "extern \"C\" " : "",
-                         (int)on.length, on.start, prog->ops[i]->param_count);
+                sb_append_op_sig(&sig, prog->ops[i]);
             }
         }
-        for (size_t i = 0; info[0] == '\0' && i < prog->type_count; i++) {
-            Token tn = prog->types[i]->name;
-            if (strlen(word) == tn.length && memcmp(word, tn.start, tn.length) == 0) {
-                snprintf(info, sizeof(info), "type %.*s (%zu attributs, %zu méthodes)",
-                         (int)tn.length, tn.start,
-                         prog->types[i]->field_count, prog->types[i]->method_count);
+        for (size_t i = 0; sig.len == 0 && i < prog->type_count; i++) {
+            const TypeDecl *td = prog->types[i];
+            if (strlen(word) == td->name.length && memcmp(word, td->name.start, td->name.length) == 0) {
+                sb_append(&sig, "type ");
+                sb_append_n(&sig, td->name.start, td->name.length);
+                if (td->has_parent) {
+                    sb_append(&sig, " : ");
+                    sb_append_n(&sig, td->parent_name.start, td->parent_name.length);
+                }
+                char extra[96];
+                snprintf(extra, sizeof(extra), " // %zu attribut(s), %zu méthode(s)",
+                         td->field_count, td->method_count);
+                sb_append(&sig, extra);
+                break;
+            }
+            for (size_t f = 0; sig.len == 0 && f < td->field_count; f++) {
+                Token fn = td->fields[f].name;
+                if (strlen(word) == fn.length && memcmp(word, fn.start, fn.length) == 0) {
+                    sb_append(&sig, td->fields[f].is_public ? "+" : "-");
+                    if (td->fields[f].is_static) sb_append(&sig, "static ");
+                    sb_append(&sig, td->fields[f].is_const ? "const " : "var ");
+                    sb_append_type_expr(&sig, td->fields[f].type);
+                    sb_append(&sig, " ");
+                    sb_append_n(&sig, td->name.start, td->name.length);
+                    sb_append(&sig, ".");
+                    sb_append_n(&sig, fn.start, fn.length);
+                }
+            }
+            for (size_t m = 0; sig.len == 0 && m < td->method_count; m++) {
+                Token mn = td->methods[m].op.name;
+                if (strlen(word) == mn.length && memcmp(word, mn.start, mn.length) == 0) {
+                    sb_append(&sig, td->methods[m].is_public ? "+" : "-");
+                    if (td->methods[m].is_static) sb_append(&sig, "static ");
+                    sb_append_op_sig(&sig, &td->methods[m].op);
+                }
             }
         }
-        for (size_t i = 0; info[0] == '\0' && i < prog->enum_count; i++) {
-            Token en = prog->enums[i]->name;
-            if (strlen(word) == en.length && memcmp(word, en.start, en.length) == 0) {
-                snprintf(info, sizeof(info), "enum %.*s (%zu variantes)",
-                         (int)en.length, en.start, prog->enums[i]->variant_count);
+        for (size_t i = 0; sig.len == 0 && i < prog->enum_count; i++) {
+            const EnumDecl *en = prog->enums[i];
+            if (strlen(word) == en->name.length && memcmp(word, en->name.start, en->name.length) == 0) {
+                sb_append(&sig, "enum ");
+                sb_append_n(&sig, en->name.start, en->name.length);
+                sb_append(&sig, " { ");
+                for (size_t v = 0; v < en->variant_count; v++) {
+                    if (v > 0) sb_append(&sig, ", ");
+                    sb_append_n(&sig, en->variants[v].start, en->variants[v].length);
+                }
+                sb_append(&sig, " }");
+                break;
+            }
+            for (size_t v = 0; sig.len == 0 && v < en->variant_count; v++) {
+                if (strlen(word) == en->variants[v].length &&
+                    memcmp(word, en->variants[v].start, en->variants[v].length) == 0) {
+                    sb_append(&sig, "enum ");
+                    sb_append_n(&sig, en->name.start, en->name.length);
+                    sb_append(&sig, ".");
+                    sb_append_n(&sig, en->variants[v].start, en->variants[v].length);
+                }
+            }
+        }
+        for (size_t i = 0; sig.len == 0 && i < prog->mixin_count; i++) {
+            const MixinDecl *mx = prog->mixins[i];
+            if (strlen(word) == mx->name.length && memcmp(word, mx->name.start, mx->name.length) == 0) {
+                sb_append(&sig, "mixin ");
+                sb_append_n(&sig, mx->name.start, mx->name.length);
+            }
+        }
+        // Paramètres et variables locales dans les fonctions `op`
+        for (size_t i = 0; sig.len == 0 && i < prog->op_count; i++) {
+            const OpDecl *op = prog->ops[i];
+            for (size_t p = 0; sig.len == 0 && p < op->param_count; p++) {
+                Token pn = op->params[p].name;
+                if (strlen(word) == pn.length && memcmp(word, pn.start, pn.length) == 0) {
+                    sb_append(&sig, "param ");
+                    sb_append_type_expr(&sig, op->params[p].type);
+                    sb_append(&sig, " ");
+                    sb_append_n(&sig, pn.start, pn.length);
+                }
+            }
+            if (sig.len == 0 && op->body != NULL) {
+                find_var_decl_in_stmt(op->body, word, &sig);
+            }
+        }
+        // Paramètres et variables locales dans les constructeurs et méthodes de `type`
+        for (size_t i = 0; sig.len == 0 && i < prog->type_count; i++) {
+            const TypeDecl *td = prog->types[i];
+            if (td->ctor != NULL) {
+                for (size_t p = 0; sig.len == 0 && p < td->ctor->param_count; p++) {
+                    Token pn = td->ctor->params[p].name;
+                    if (strlen(word) == pn.length && memcmp(word, pn.start, pn.length) == 0) {
+                        sb_append(&sig, "param ");
+                        sb_append_type_expr(&sig, td->ctor->params[p].type);
+                        sb_append(&sig, " ");
+                        sb_append_n(&sig, pn.start, pn.length);
+                    }
+                }
+                if (sig.len == 0) find_var_decl_in_stmt(td->ctor->body, word, &sig);
+            }
+            for (size_t m = 0; sig.len == 0 && m < td->method_count; m++) {
+                const OpDecl *op = &td->methods[m].op;
+                for (size_t p = 0; sig.len == 0 && p < op->param_count; p++) {
+                    Token pn = op->params[p].name;
+                    if (strlen(word) == pn.length && memcmp(word, pn.start, pn.length) == 0) {
+                        sb_append(&sig, "param ");
+                        sb_append_type_expr(&sig, op->params[p].type);
+                        sb_append(&sig, " ");
+                        sb_append_n(&sig, pn.start, pn.length);
+                    }
+                }
+                if (sig.len == 0 && op->body != NULL) find_var_decl_in_stmt(op->body, word, &sig);
             }
         }
         arena_free(&arena);
     }
 
-    if (info[0] == '\0') {
+    if (sig.len == 0) {
+        sb_free(&sig);
         char null_resp[96];
         snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
         lsp_send_message(null_resp);
@@ -579,10 +858,304 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
              "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```crux\\n",
              id);
     sb_append(&resp, head);
-    sb_append_json_escaped(&resp, info, strlen(info));
-    sb_append(&resp, "\\n```\"}}}");
+    sb_append_json_escaped(&resp, sig.data, sig.len);
+    sb_append(&resp, "\\n```");
+    if (doc != NULL) {
+        sb_append(&resp, "\\n\\n");
+        sb_append_json_escaped(&resp, doc, strlen(doc));
+    }
+    sb_append(&resp, "\"}}}");
     lsp_send_message(resp.data);
     sb_free(&resp);
+    sb_free(&sig);
+}
+
+// Répond à `textDocument/definition` (Ctrl+Clic) pour sauter à la déclaration d'un symbole.
+static void lsp_handle_definition(long id, const char *uri, const char *source, long line, long col) {
+    char word[128];
+    if (source == NULL || uri == NULL || !get_word_at(source, line, col, word, sizeof(word))) {
+        char null_resp[96];
+        snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        lsp_send_message(null_resp);
+        return;
+    }
+
+    Arena arena;
+    arena_init(&arena, 0);
+    int devnull = open("/dev/null", O_WRONLY);
+    int saved = dup(STDERR_FILENO);
+    if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+    bool err = false;
+    Program *prog = parser_parse_source("buffer.crx", source, &arena, &err);
+    fflush(stderr);
+    dup2(saved, STDERR_FILENO);
+    close(saved);
+
+    int found_line = -1;
+    int found_col = 1;
+    for (size_t i = 0; found_line < 0 && i < prog->op_count; i++) {
+        Token n = prog->ops[i]->name;
+        if (strlen(word) == n.length && memcmp(word, n.start, n.length) == 0) {
+            found_line = n.line; found_col = n.col;
+        }
+    }
+    for (size_t i = 0; found_line < 0 && i < prog->type_count; i++) {
+        Token n = prog->types[i]->name;
+        if (strlen(word) == n.length && memcmp(word, n.start, n.length) == 0) {
+            found_line = n.line; found_col = n.col;
+        }
+    }
+    for (size_t i = 0; found_line < 0 && i < prog->enum_count; i++) {
+        Token n = prog->enums[i]->name;
+        if (strlen(word) == n.length && memcmp(word, n.start, n.length) == 0) {
+            found_line = n.line; found_col = n.col;
+        }
+    }
+    for (size_t i = 0; found_line < 0 && i < prog->mixin_count; i++) {
+        Token n = prog->mixins[i]->name;
+        if (strlen(word) == n.length && memcmp(word, n.start, n.length) == 0) {
+            found_line = n.line; found_col = n.col;
+        }
+    }
+    arena_free(&arena);
+
+    if (found_line < 1) {
+        char null_resp[96];
+        snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        lsp_send_message(null_resp);
+        return;
+    }
+
+    StrBuf resp = {0};
+    char head[128];
+    snprintf(head, sizeof(head), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"uri\":\"", id);
+    sb_append(&resp, head);
+    sb_append_json_escaped(&resp, uri, strlen(uri));
+    char range[192];
+    snprintf(range, sizeof(range),
+             "\",\"range\":{\"start\":{\"line\":%d,\"character\":%d},"
+             "\"end\":{\"line\":%d,\"character\":%d}}}}",
+             found_line - 1, found_col > 0 ? found_col - 1 : 0,
+             found_line - 1, found_col + (int)strlen(word));
+    sb_append(&resp, range);
+    lsp_send_message(resp.data);
+    sb_free(&resp);
+}
+
+// Ajoute un symbole DocumentSymbol (Outline) au tampon JSON.
+static void add_doc_symbol(StrBuf *sb, bool *first, const char *name, size_t nlen, int kind, int line) {
+    if (!*first) sb_append(sb, ",");
+    *first = false;
+    int l = (line > 0) ? line - 1 : 0;
+    sb_append(sb, "{\"name\":\"");
+    sb_append_json_escaped(sb, name, nlen);
+    char tail[320];
+    snprintf(tail, sizeof(tail),
+             "\",\"kind\":%d,\"range\":{\"start\":{\"line\":%d,\"character\":0},"
+             "\"end\":{\"line\":%d,\"character\":80}},\"selectionRange\":"
+             "{\"start\":{\"line\":%d,\"character\":0},\"end\":{\"line\":%d,\"character\":%zu}}}",
+             kind, l, l, l, l, nlen);
+    sb_append(sb, tail);
+}
+
+// Répond à `textDocument/documentSymbol` (Outline VS Code).
+static void lsp_handle_document_symbol(long id, const char *source) {
+    StrBuf resp = {0};
+    char head[128];
+    snprintf(head, sizeof(head), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[", id);
+    sb_append(&resp, head);
+    bool first = true;
+
+    if (source != NULL) {
+        Arena arena;
+        arena_init(&arena, 0);
+        int devnull = open("/dev/null", O_WRONLY);
+        int saved = dup(STDERR_FILENO);
+        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+        bool err = false;
+        Program *prog = parser_parse_source("buffer.crx", source, &arena, &err);
+        fflush(stderr);
+        dup2(saved, STDERR_FILENO);
+        close(saved);
+
+        for (size_t i = 0; i < prog->enum_count; i++) {
+            Token n = prog->enums[i]->name;
+            add_doc_symbol(&resp, &first, n.start, n.length, 10, n.line); // Enum
+        }
+        for (size_t i = 0; i < prog->mixin_count; i++) {
+            Token n = prog->mixins[i]->name;
+            add_doc_symbol(&resp, &first, n.start, n.length, 11, n.line); // Interface/Mixin
+        }
+        for (size_t i = 0; i < prog->type_count; i++) {
+            Token n = prog->types[i]->name;
+            add_doc_symbol(&resp, &first, n.start, n.length, 5, n.line); // Class/Type
+        }
+        for (size_t i = 0; i < prog->op_count; i++) {
+            Token n = prog->ops[i]->name;
+            add_doc_symbol(&resp, &first, n.start, n.length, 12, n.line); // Function
+        }
+        arena_free(&arena);
+    }
+
+    sb_append(&resp, "]}");
+    lsp_send_message(resp.data);
+    sb_free(&resp);
+}
+
+// Répond à `textDocument/signatureHelp` (affiche les paramètres pendant la frappe de `foo(`).
+static void lsp_handle_signature_help(long id, const char *source, long line, long col) {
+    if (source == NULL) {
+        char null_resp[96];
+        snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        lsp_send_message(null_resp);
+        return;
+    }
+
+    // Remonter depuis le curseur jusqu'à la '(' englobante en comptant les virgules
+    const char *p = source;
+    long cur_line = 0;
+    while (*p != '\0' && cur_line < line) {
+        if (*p == '\n') cur_line++;
+        p++;
+    }
+    const char *line_start = p;
+    long c = 0;
+    while (*p != '\0' && *p != '\n' && c < col) { p++; c++; }
+
+    int depth = 0;
+    int active_param = 0;
+    const char *q = p;
+    while (q > line_start) {
+        q--;
+        if (*q == ')') depth++;
+        else if (*q == '(') {
+            if (depth == 0) break;
+            depth--;
+        } else if (*q == ',' && depth == 0) {
+            active_param++;
+        }
+    }
+    if (*q != '(') {
+        char null_resp[96];
+        snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        lsp_send_message(null_resp);
+        return;
+    }
+
+    // Extraire le nom de la fonction juste avant '('
+    const char *id_end = q;
+    while (id_end > line_start && id_end[-1] == ' ') id_end--;
+    const char *id_start = id_end;
+    while (id_start > line_start && (isalnum((unsigned char)id_start[-1]) || id_start[-1] == '_')) id_start--;
+    size_t fn_len = (size_t)(id_end - id_start);
+    if (fn_len == 0 || fn_len >= 128) {
+        char null_resp[96];
+        snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        lsp_send_message(null_resp);
+        return;
+    }
+    char fn_name[128];
+    memcpy(fn_name, id_start, fn_len);
+    fn_name[fn_len] = '\0';
+
+    StrBuf sig = {0};
+    if (strcmp(fn_name, "print") == 0) sb_append(&sig, "op void print(String s)");
+    else if (strcmp(fn_name, "error") == 0) sb_append(&sig, "op Error error(String msg)");
+    else if (strcmp(fn_name, "read") == 0) sb_append(&sig, "op !String fs.read(String path)");
+    else if (strcmp(fn_name, "write") == 0) sb_append(&sig, "op !void fs.write(String path, String content)");
+    else if (strcmp(fn_name, "exists") == 0) sb_append(&sig, "op bool fs.exists(String path)");
+    else {
+        Arena arena;
+        arena_init(&arena, 0);
+        int devnull = open("/dev/null", O_WRONLY);
+        int saved = dup(STDERR_FILENO);
+        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+        bool err = false;
+        Program *prog = parser_parse_source("buffer.crx", source, &arena, &err);
+        fflush(stderr);
+        dup2(saved, STDERR_FILENO);
+        close(saved);
+
+        for (size_t i = 0; sig.len == 0 && i < prog->op_count; i++) {
+            Token on = prog->ops[i]->name;
+            if (fn_len == on.length && memcmp(fn_name, on.start, on.length) == 0) {
+                sb_append_op_sig(&sig, prog->ops[i]);
+            }
+        }
+        for (size_t i = 0; sig.len == 0 && i < prog->type_count; i++) {
+            const TypeDecl *td = prog->types[i];
+            if (fn_len == td->name.length && memcmp(fn_name, td->name.start, td->name.length) == 0) {
+                sb_append_n(&sig, td->name.start, td->name.length);
+                sb_append(&sig, "(");
+                if (td->ctor != NULL) {
+                    for (size_t k = 0; k < td->ctor->param_count; k++) {
+                        if (k > 0) sb_append(&sig, ", ");
+                        sb_append_type_expr(&sig, td->ctor->params[k].type);
+                        sb_append(&sig, " ");
+                        sb_append_n(&sig, td->ctor->params[k].name.start, td->ctor->params[k].name.length);
+                    }
+                }
+                sb_append(&sig, ")");
+            }
+            for (size_t m = 0; sig.len == 0 && m < td->method_count; m++) {
+                Token mn = td->methods[m].op.name;
+                if (fn_len == mn.length && memcmp(fn_name, mn.start, mn.length) == 0) {
+                    sb_append_op_sig(&sig, &td->methods[m].op);
+                }
+            }
+        }
+        arena_free(&arena);
+    }
+
+    if (sig.len == 0) {
+        sb_free(&sig);
+        char null_resp[96];
+        snprintf(null_resp, sizeof(null_resp), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":null}", id);
+        lsp_send_message(null_resp);
+        return;
+    }
+
+    StrBuf resp = {0};
+    char head[160];
+    snprintf(head, sizeof(head),
+             "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"signatures\":[{\"label\":\"", id);
+    sb_append(&resp, head);
+    sb_append_json_escaped(&resp, sig.data, sig.len);
+    char tail[96];
+    snprintf(tail, sizeof(tail), "\"}],\"activeSignature\":0,\"activeParameter\":%d}}", active_param);
+    sb_append(&resp, tail);
+    lsp_send_message(resp.data);
+    sb_free(&resp);
+    sb_free(&sig);
+}
+
+// Répond à `textDocument/formatting` en renvoyant le document formaté par `crux_format_source`.
+static void lsp_handle_formatting(long id, const char *source) {
+    if (source == NULL) {
+        char empty[96];
+        snprintf(empty, sizeof(empty), "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[]}", id);
+        lsp_send_message(empty);
+        return;
+    }
+    char *formatted = crux_format_source(source);
+    // Compter les lignes du document original pour couvrir tout le fichier
+    long line_count = 1;
+    for (const char *p = source; *p != '\0'; p++) {
+        if (*p == '\n') line_count++;
+    }
+
+    StrBuf resp = {0};
+    char head[192];
+    snprintf(head, sizeof(head),
+             "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},"
+             "\"end\":{\"line\":%ld,\"character\":0}},\"newText\":\"",
+             id, line_count + 1);
+    sb_append(&resp, head);
+    sb_append_json_escaped(&resp, formatted, strlen(formatted));
+    sb_append(&resp, "\"}]}");
+    lsp_send_message(resp.data);
+    sb_free(&resp);
+    free(formatted);
 }
 
 // =========================================================================
@@ -609,7 +1182,11 @@ int lsp_run_server(void) {
                          "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"result\":{\"capabilities\":{"
                          "\"textDocumentSync\":1,"
                          "\"completionProvider\":{\"triggerCharacters\":[\".\"]},"
-                         "\"hoverProvider\":true}}}",
+                         "\"hoverProvider\":true,"
+                         "\"definitionProvider\":true,"
+                         "\"documentSymbolProvider\":true,"
+                         "\"documentFormattingProvider\":true,"
+                         "\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}}",
                          id);
                 lsp_send_message(resp);
             } else if (strcmp(method, "shutdown") == 0) {
@@ -641,6 +1218,30 @@ int lsp_run_server(void) {
                 long character = json_extract_int(msg, "character", 0);
                 const char *doc = (uri != NULL) ? lsp_get_doc(&state, uri) : NULL;
                 lsp_handle_hover(id, doc, line, character);
+                free(uri);
+            } else if (strcmp(method, "textDocument/definition") == 0) {
+                char *uri = json_extract_string(msg, "uri");
+                long line = json_extract_int(msg, "line", 0);
+                long character = json_extract_int(msg, "character", 0);
+                const char *doc = (uri != NULL) ? lsp_get_doc(&state, uri) : NULL;
+                lsp_handle_definition(id, uri, doc, line, character);
+                free(uri);
+            } else if (strcmp(method, "textDocument/documentSymbol") == 0) {
+                char *uri = json_extract_string(msg, "uri");
+                const char *doc = (uri != NULL) ? lsp_get_doc(&state, uri) : NULL;
+                lsp_handle_document_symbol(id, doc);
+                free(uri);
+            } else if (strcmp(method, "textDocument/signatureHelp") == 0) {
+                char *uri = json_extract_string(msg, "uri");
+                long line = json_extract_int(msg, "line", 0);
+                long character = json_extract_int(msg, "character", 0);
+                const char *doc = (uri != NULL) ? lsp_get_doc(&state, uri) : NULL;
+                lsp_handle_signature_help(id, doc, line, character);
+                free(uri);
+            } else if (strcmp(method, "textDocument/formatting") == 0) {
+                char *uri = json_extract_string(msg, "uri");
+                const char *doc = (uri != NULL) ? lsp_get_doc(&state, uri) : NULL;
+                lsp_handle_formatting(id, doc);
                 free(uri);
             }
         }

@@ -8,6 +8,7 @@
     { "include": "#chars" },
     { "include": "#visibility" },
     { "include": "#keywords" },
+    { "include": "#generics" },
     { "include": "#types" },
     { "include": "#constants" },
     { "include": "#numbers" },
@@ -24,33 +25,63 @@
       ]
     },
     "strings": {
-      "name": "string.quoted.double.crux",
-      "begin": "\"",
-      "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.crux",
-          "match": "\\\\."
-        },
-        {
-          "name": "meta.interpolation.crux",
-          "begin": "\\{",
-          "end": "\\}",
+          "name": "string.quoted.double.crux",
+          "begin": "\"",
           "beginCaptures": {
-            "0": { "name": "punctuation.definition.interpolation.begin.crux" }
+            "0": { "name": "punctuation.definition.string.begin.crux" }
           },
+          "end": "\"",
           "endCaptures": {
-            "0": { "name": "punctuation.definition.interpolation.end.crux" }
+            "0": { "name": "punctuation.definition.string.end.crux" }
           },
           "patterns": [
-            { "include": "$self" }
+            {
+              "name": "constant.character.escape.crux",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.crux",
+              "contentName": "source.crux.embedded",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": { "name": "punctuation.section.interpolation.begin.crux" }
+              },
+              "endCaptures": {
+                "0": { "name": "punctuation.section.interpolation.end.crux" }
+              },
+              "patterns": [
+                { "include": "#interpolation_expr" }
+              ]
+            }
           ]
         }
       ]
     },
+    "interpolation_expr": {
+      "patterns": [
+        { "include": "#chars" },
+        { "include": "#keywords" },
+        { "include": "#types" },
+        { "include": "#constants" },
+        { "include": "#numbers" },
+        { "include": "#functions" },
+        { "include": "#operators" },
+        {
+          "name": "variable.other.crux",
+          "match": "\\b[a-z_][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    },
     "chars": {
-      "name": "string.quoted.single.crux",
-      "match": "'(\\\\.|[^'\\\\])'"
+      "patterns": [
+        {
+          "name": "string.quoted.single.crux",
+          "match": "'(\\\\.|[^'\\\\])'"
+        }
+      ]
     },
     "visibility": {
       "patterns": [
@@ -101,6 +132,34 @@
         {
           "name": "variable.language.self.crux",
           "match": "\\bself\\b"
+        }
+      ]
+    },
+    "generics": {
+      "patterns": [
+        {
+          "name": "meta.type.generic.crux",
+          "begin": "\\b(List|Dict|Set|Stack|Queue)(<)",
+          "beginCaptures": {
+            "1": { "name": "support.type.builtin.crux" },
+            "2": { "name": "punctuation.definition.typeparameters.begin.crux" }
+          },
+          "end": "(>)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.typeparameters.end.crux" }
+          },
+          "patterns": [
+            { "include": "#generics" },
+            { "include": "#types" },
+            {
+              "name": "keyword.operator.type-modifier.crux",
+              "match": "[*?!]"
+            },
+            {
+              "name": "punctuation.separator.comma.crux",
+              "match": ","
+            }
+          ]
         }
       ]
     },
@@ -179,16 +238,20 @@
     "operators": {
       "patterns": [
         {
-          "name": "keyword.operator.type-modifier.crux",
-          "match": "[?!](?=[*A-Za-z])"
+          "name": "keyword.operator.crux",
+          "match": "(==|!=|<=|>=|\\+=|-=|\\*=|/=|&&|\\|\\|)"
         },
         {
           "name": "keyword.operator.range.crux",
           "match": "\\.\\."
         },
         {
+          "name": "keyword.operator.type-modifier.crux",
+          "match": "(?<=[\\s(,=])[?!*](?=[*?!A-Za-z])"
+        },
+        {
           "name": "keyword.operator.crux",
-          "match": "(==|!=|<=|>=|\\+=|-=|\\*=|/=|&&|\\|\\||[+\\-*/%=<>!&|])"
+          "match": "[+\\-*/%=<>!&|]"
         }
       ]
     }
