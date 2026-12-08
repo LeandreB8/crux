@@ -723,7 +723,62 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         Expr *obj = callee->as.member.object;
         Token mname = callee->as.member.member;
 
-        // 1a. Appel sur un nom de type : `Player.guest()` ou `Player.type_name()`
+        // 1a. Module natif `fs` (`fs.read`, `fs.write`, `fs.exists`)
+        if (obj != NULL && obj->kind == EXPR_IDENT) {
+            Token obj_tok = obj->as.literal.token;
+            if (slice_eq_cstr(obj_tok.start, obj_tok.length, "fs") &&
+                find_var(s, obj_tok.start, obj_tok.length) == NULL) {
+                if (slice_eq_cstr(mname.start, mname.length, "read")) {
+                    if (expr->as.call.arg_count != 1) {
+                        sema_error(s, expr->line, expr->col, "fs.read() attend 1 argument (String path)");
+                    } else {
+                        SemaType *pt = check_expr(s, expr->as.call.args[0]);
+                        if (!is_error_type(pt) && pt->kind != STYPE_STRING) {
+                            sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                       "fs.read() attend un chemin String");
+                        }
+                    }
+                    return make_wrapped_type(s->arena, STYPE_FALLIBLE,
+                                             make_simple_type(s->arena, STYPE_STRING));
+                }
+                if (slice_eq_cstr(mname.start, mname.length, "write")) {
+                    if (expr->as.call.arg_count != 2) {
+                        sema_error(s, expr->line, expr->col, "fs.write() attend 2 arguments (path, content)");
+                    } else {
+                        SemaType *pt = check_expr(s, expr->as.call.args[0]);
+                        SemaType *ct = check_expr(s, expr->as.call.args[1]);
+                        if (!is_error_type(pt) && pt->kind != STYPE_STRING) {
+                            sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                       "fs.write() attend un chemin String");
+                        }
+                        if (!is_error_type(ct) && ct->kind != STYPE_STRING) {
+                            sema_error(s, expr->as.call.args[1]->line, expr->as.call.args[1]->col,
+                                       "fs.write() attend un contenu String");
+                        }
+                    }
+                    return make_wrapped_type(s->arena, STYPE_FALLIBLE,
+                                             make_simple_type(s->arena, STYPE_VOID));
+                }
+                if (slice_eq_cstr(mname.start, mname.length, "exists")) {
+                    if (expr->as.call.arg_count != 1) {
+                        sema_error(s, expr->line, expr->col, "fs.exists() attend 1 argument (String path)");
+                    } else {
+                        SemaType *pt = check_expr(s, expr->as.call.args[0]);
+                        if (!is_error_type(pt) && pt->kind != STYPE_STRING) {
+                            sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                       "fs.exists() attend un chemin String");
+                        }
+                    }
+                    return make_simple_type(s->arena, STYPE_BOOL);
+                }
+                char buf[256];
+                snprintf(buf, sizeof(buf), "fonction 'fs.%.*s' inconnue", (int)mname.length, mname.start);
+                sema_error(s, mname.line, mname.col, buf);
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+        }
+
+        // 1b. Appel sur un nom de type : `Player.guest()` ou `Player.type_name()`
         if (obj != NULL && obj->kind == EXPR_IDENT) {
             Token obj_tok = obj->as.literal.token;
             if (find_var(s, obj_tok.start, obj_tok.length) == NULL) {
@@ -1051,6 +1106,15 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             check_print_interpolation(s, arg->as.literal.token);
         }
         return make_simple_type(s->arena, STYPE_VOID);
+    }
+
+    // Fonction native `input()` : lit une ligne sur stdin -> `!String`
+    if (slice_eq_cstr(name.start, name.length, "input")) {
+        if (expr->as.call.arg_count != 0) {
+            sema_error(s, expr->line, expr->col, "input() ne prend aucun argument");
+        }
+        return make_wrapped_type(s->arena, STYPE_FALLIBLE,
+                                 make_simple_type(s->arena, STYPE_STRING));
     }
 
     // Fonction native `error("message")` : crée une valeur d'erreur pour un retour `!T`

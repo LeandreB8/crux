@@ -32,7 +32,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] `mixin` + `use` + mixins standards (`Comparable`, `Equatable`)
 - [x] `extend` (sur `type` et sur types primitifs comme `i32`)
 - [x] Collections natives : `List<T>`, `Dict<K, V>`, `Set<T>`, `Stack<T>`, `Queue<T>`
-- [ ] I/O de base (`fs.read`, `fs.write`, entrée clavier)
+- [x] I/O de base (`fs.read`, `fs.write`, `fs.exists`, `input()`)
 
 ## Phase 4 — v0.4 : Multi-fichiers & FFI C
 - [ ] Système de modules (`import`) sans `#include`

@@ -793,6 +793,60 @@ static void emit_optional_helpers(FILE *out) {
                 OPT_TYPES[i].c_type, OPT_TYPES[i].suffix);
     }
     fputs("\n", out);
+
+    fputs("// Helpers I/O natifs (`fs.read`, `fs.write`, `fs.exists`, `input`)\n", out);
+    fputs("static inline CrxRes_String crx_fs_read(CrxArena *arena, CrxString path) {\n", out);
+    fputs("    FILE *f = fopen(path.data, \"rb\");\n", out);
+    fputs("    if (f == NULL) { CrxRes_String r = { .ok = false, .err = crx_str_lit(\"impossible d'ouvrir le fichier en lecture\", 41) }; return r; }\n", out);
+    fputs("    fseek(f, 0, SEEK_END);\n", out);
+    fputs("    long sz = ftell(f);\n", out);
+    fputs("    if (sz < 0) { fclose(f); CrxRes_String r = { .ok = false, .err = crx_str_lit(\"erreur de lecture fichier\", 25) }; return r; }\n", out);
+    fputs("    fseek(f, 0, SEEK_SET);\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)sz + 1u);\n", out);
+    fputs("    size_t got = (sz > 0) ? fread(buf, 1, (size_t)sz, f) : 0;\n", out);
+    fputs("    fclose(f);\n", out);
+    fputs("    buf[got] = '\\0';\n", out);
+    fputs("    CrxRes_String r = { .ok = true, .value = { buf, (uint64_t)got }, .err = { \"\", 0 } };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxRes_void crx_fs_write(CrxString path, CrxString content) {\n", out);
+    fputs("    FILE *f = fopen(path.data, \"wb\");\n", out);
+    fputs("    if (f == NULL) { CrxRes_void r = { .ok = false, .err = crx_str_lit(\"impossible d'ouvrir le fichier en ecriture\", 42) }; return r; }\n", out);
+    fputs("    if (content.len > 0 && fwrite(content.data, 1, (size_t)content.len, f) != (size_t)content.len) {\n", out);
+    fputs("        fclose(f);\n", out);
+    fputs("        CrxRes_void r = { .ok = false, .err = crx_str_lit(\"erreur d'ecriture fichier\", 25) }; return r;\n", out);
+    fputs("    }\n", out);
+    fputs("    fclose(f);\n", out);
+    fputs("    CrxRes_void r = { .ok = true, .err = { \"\", 0 } };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline bool crx_fs_exists(CrxString path) {\n", out);
+    fputs("    FILE *f = fopen(path.data, \"rb\");\n", out);
+    fputs("    if (f == NULL) return false;\n", out);
+    fputs("    fclose(f);\n", out);
+    fputs("    return true;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxRes_String crx_input(CrxArena *arena) {\n", out);
+    fputs("    size_t cap = 128, len = 0;\n", out);
+    fputs("    char *tmp = (char *)malloc(cap);\n", out);
+    fputs("    if (tmp == NULL) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("    int c;\n", out);
+    fputs("    while ((c = fgetc(stdin)) != EOF && c != '\\n') {\n", out);
+    fputs("        if (len + 1 >= cap) { cap *= 2; tmp = (char *)realloc(tmp, cap); }\n", out);
+    fputs("        tmp[len++] = (char)c;\n", out);
+    fputs("    }\n", out);
+    fputs("    if (c == EOF && len == 0) { free(tmp); CrxRes_String r = { .ok = false, .err = crx_str_lit(\"fin d'entree (EOF)\", 18) }; return r; }\n", out);
+    fputs("    if (len > 0 && tmp[len - 1] == '\\r') len--;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, len + 1u);\n", out);
+    fputs("    if (len > 0) memcpy(buf, tmp, len);\n", out);
+    fputs("    buf[len] = '\\0';\n", out);
+    fputs("    free(tmp);\n", out);
+    fputs("    CrxRes_String r = { .ok = true, .value = { buf, (uint64_t)len }, .err = { \"\", 0 } };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
 }
 
 // =========================================================================
@@ -1139,10 +1193,29 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
         }
 
         case EXPR_CALL: {
-            // Appel de méthode : `Type.static_m(...)`, `obj.m(...)` ou introspection
+            // Appel de méthode : `fs.*`, `Type.static_m(...)`, `obj.m(...)` ou introspection
             if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_MEMBER) {
                 const Expr *obj = expr->as.call.callee->as.member.object;
                 Token mname = expr->as.call.callee->as.member.member;
+                if (obj != NULL && obj->kind == EXPR_IDENT && obj->resolved_type == NULL &&
+                    slice_eq_cstr(obj->as.literal.token.start, obj->as.literal.token.length, "fs")) {
+                    if (slice_eq_cstr(mname.start, mname.length, "read")) {
+                        fputs("crx_fs_read(_crx_active_arena, ", cg->out);
+                        emit_expr(cg, expr->as.call.args[0]);
+                        fputs(")", cg->out);
+                    } else if (slice_eq_cstr(mname.start, mname.length, "write")) {
+                        fputs("crx_fs_write(", cg->out);
+                        emit_expr(cg, expr->as.call.args[0]);
+                        fputs(", ", cg->out);
+                        emit_expr(cg, expr->as.call.args[1]);
+                        fputs(")", cg->out);
+                    } else if (slice_eq_cstr(mname.start, mname.length, "exists")) {
+                        fputs("crx_fs_exists(", cg->out);
+                        emit_expr(cg, expr->as.call.args[0]);
+                        fputs(")", cg->out);
+                    }
+                    break;
+                }
                 const SemaType *ot = obj->resolved_type;
                 const SemaType *st = (ot != NULL && ot->kind == STYPE_POINTER) ? ot->inner : ot;
                 // Appels natifs sur List<T>, Stack<T>, Queue<T>
@@ -1265,6 +1338,15 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     fputs(")", cg->out);
                     break;
                 }
+            }
+
+            // `input()` -> `crx_input(_crx_active_arena)`
+            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT &&
+                slice_eq_cstr(expr->as.call.callee->as.literal.token.start,
+                              expr->as.call.callee->as.literal.token.length, "input") &&
+                expr->as.call.arg_count == 0) {
+                fputs("crx_input(_crx_active_arena)", cg->out);
+                break;
             }
 
             // `error("msg")` renvoie directement la chaîne CrxError

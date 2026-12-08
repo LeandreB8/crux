@@ -1100,4 +1100,52 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette un mauvais type de clé dans Dict.set()"
 
+# 53. Phase 3.7 : I/O de base (`fs.write`, `fs.exists`, `fs.read`, `input()`, gestion d'erreur catch)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    mem {
+        var String path = "/tmp/crux_io_test_file.txt"
+        fs.write(path, "hello-crux") catch err {
+            print("write err: {err}\n")
+            return 1
+        }
+        var bool ex = fs.exists(path)
+        var String content = fs.read(path) catch err {
+            print("read err: {err}\n")
+            return 1
+        }
+        var String line = input() catch err {
+            print("input err: {err}\n")
+            return 1
+        }
+        var String missing = fs.read("/tmp/crux_does_not_exist_999.txt") catch err {
+            print("ex={ex}|c={content}|in={line}|miss=caught\n")
+            return 0
+        }
+        print("unreachable {missing}\n")
+    }
+    return 1
+}
+EOF
+run_io=$(echo "BonjourCrux" | ./crux run "$tmp_file")
+rm -f /tmp/crux_io_test_file.txt
+if [[ "$run_io" != "ex=true|c=hello-crux|in=BonjourCrux|miss=caught" ]]; then
+    echo "FAIL: sortie inattendue pour fs+input : '$run_io'"
+    exit 1
+fi
+echo "PASS: crux run I/O (fs.write, fs.exists, fs.read, input(), catch) -> '$run_io'"
+
+# 54. Phase 3.7 : fs.read() sans catch doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var String s = fs.read("a.txt")
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter fs.read() sans catch"
+    exit 1
+fi
+echo "PASS: sema rejette fs.read() sans catch"
+
 echo "=== Tous les tests sont passés ==="
