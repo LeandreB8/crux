@@ -1,4 +1,7 @@
+#include "arena.h"
+#include "ast.h"
 #include "lexer.h"
+#include "parser.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +16,7 @@ static void print_usage(void) {
     printf("  crux run <fichier.crx>     Compile et exécute un programme Crux\n");
     printf("  crux build <fichier.crx>   Compile un programme Crux en binaire natif\n");
     printf("  crux lex <fichier.crx>     Affiche les tokens du fichier (debug)\n");
+    printf("  crux parse <fichier.crx>   Affiche l'AST du fichier (debug)\n");
     printf("  crux --version             Affiche la version de Crux\n");
 }
 
@@ -86,6 +90,28 @@ static int run_lex_command(const char *path) {
     return errors > 0 ? 1 : 0;
 }
 
+// Exécute la commande `crux parse <fichier.crx>` et affiche l'AST généré.
+static int run_parse_command(const char *path) {
+    char *source = read_file(path);
+    if (source == NULL) {
+        return 1;
+    }
+
+    Arena arena;
+    arena_init(&arena, 0);
+
+    bool had_error = false;
+    Program *program = parser_parse_source(path, source, &arena, &had_error);
+
+    if (!had_error) {
+        ast_print_program(program);
+    }
+
+    arena_free(&arena);
+    free(source);
+    return had_error ? 1 : 0;
+}
+
 // Point d'entrée principal du CLI `crux`.
 int main(int argc, char **argv) {
     if (argc < 2) {
@@ -113,6 +139,9 @@ int main(int argc, char **argv) {
 
     if (strcmp(cmd, "lex") == 0) {
         return run_lex_command(path);
+    }
+    if (strcmp(cmd, "parse") == 0) {
+        return run_parse_command(path);
     }
 
     printf("[crux] Commande '%s' sur '%s' (en cours d'implémentation - Phase 1).\n", cmd, path);

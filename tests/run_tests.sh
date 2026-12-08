@@ -22,7 +22,7 @@ echo "$lex_hello" | grep -q "ELSE         else"
 echo "$lex_hello" | grep -q "EOF"
 echo "PASS: crux lex examples/hello.crx"
 
-# 3. Lexer sur examples/overview.crx (toute la syntaxe, y compris 0..5, ?i32, !String, mem)
+# 3. Lexer sur examples/overview.crx
 lex_overview=$(./crux lex examples/overview.crx)
 echo "$lex_overview" | grep -q "MIXIN        mixin"
 echo "$lex_overview" | grep -q "TYPE         type"
@@ -33,5 +33,16 @@ echo "$lex_overview" | grep -q "BANG         !"
 echo "$lex_overview" | grep -q "MEM          mem"
 echo "$lex_overview" | grep -q "FLOAT_LIT    2.0"
 echo "PASS: crux lex examples/overview.crx"
+
+# 4. Parser sur examples/hello.crx
+ast_hello=$(./crux parse examples/hello.crx)
+echo "$ast_hello" | grep -q "Program (2 ops)"
+echo "$ast_hello" | grep -q "OpDecl i32 add(i32 a, i32 b)"
+echo "$ast_hello" | grep -q "OpDecl i32 main(List<String> args)"
+echo "$ast_hello" | grep -q "ConstDecl i32 x"
+echo "$ast_hello" | grep -q "VarDecl i32 res"
+echo "$ast_hello" | grep -q "If"
+echo "$ast_hello" | grep -q "Else:"
+echo "PASS: crux parse examples/hello.crx"
 
 echo "=== Tous les tests sont passés ==="

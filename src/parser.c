@@ -1,0 +1,788 @@
+#include "parser.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// =========================================================================
+// Utilitaires de navigation dans le flux de tokens
+// =========================================================================
+
+// Renvoie le token situé à `pos + offset` (ou TOKEN_EOF si hors limites).
+static Token peek_at(const Parser *p, size_t offset) {
+    if (p->pos + offset >= p->count) {
+        return p->tokens[p->count - 1]; // TOKEN_EOF
+    }
+    return p->tokens[p->pos + offset];
+}
+
+// Renvoie le token courant sans avancer.
+static Token peek(const Parser *p) {
+    return peek_at(p, 0);
+}
+
+// Consomme et renvoie le token courant.
+static Token advance(Parser *p) {
+    Token tok = peek(p);
+    if (p->pos + 1 < p->count) {
+        p->pos++;
+    }
+    return tok;
+}
+
+// Vérifie si le token courant a le type `kind`.
+static bool check(const Parser *p, TokenKind kind) {
+    return peek(p).kind == kind;
+}
+
+// Si le token courant vaut `kind`, le consomme et renvoie true.
+static bool match(Parser *p, TokenKind kind) {
+    if (!check(p, kind)) {
+        return false;
+    }
+    advance(p);
+    return true;
+}
+
+// Ignore tous les retours à la ligne consécutifs.
+static void skip_newlines(Parser *p) {
+    while (match(p, TOKEN_NEWLINE)) {
+    }
+}
+
+// Affiche une erreur syntaxique avec fichier, ligne et colonne.
+static void parser_error(Parser *p, Token tok, const char *message) {
+    p->had_error = true;
+    fprintf(stderr, "%s:%d:%d: erreur syntaxique: %s (trouvé '%.*s')\n",
+            p->filename, tok.line, tok.col, message,
+            (int)tok.length, tok.start);
+}
+
+// Exige un token de type `kind`, sinon signale une erreur.
+static Token expect(Parser *p, TokenKind kind, const char *message) {
+    if (check(p, kind)) {
+        return advance(p);
+    }
+    Token tok = peek(p);
+    parser_error(p, tok, message);
+    return tok;
+}
+
+// Indique si `kind` correspond à un mot-clé de type primitif Crux.
+static bool is_primitive_type(TokenKind kind) {
+    switch (kind) {
+        case TOKEN_I8:
+        case TOKEN_I16:
+        case TOKEN_I32:
+        case TOKEN_I64:
+        case TOKEN_U8:
+        case TOKEN_U16:
+        case TOKEN_U32:
+        case TOKEN_U64:
+        case TOKEN_F32:
+        case TOKEN_F64:
+        case TOKEN_BOOL:
+        case TOKEN_CHAR:
+        case TOKEN_VOID:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// Indique si `kind` est un opérateur d'affectation (=, +=, -=, *=, /=).
+static bool is_assign_op(TokenKind kind) {
+    return kind == TOKEN_EQ || kind == TOKEN_PLUS_EQ || kind == TOKEN_MINUS_EQ ||
+           kind == TOKEN_STAR_EQ || kind == TOKEN_SLASH_EQ;
+}
+
+// =========================================================================
+// Déclarations anticipées (récursion mutuelle entre parseurs)
+// =========================================================================
+
+static TypeExpr *parse_type(Parser *p);
+static Expr *parse_expr(Parser *p);
+static Stmt *parse_stmt(Parser *p);
+static Stmt *parse_block(Parser *p);
+
+// =========================================================================
+// Parsing des Types (ex: i32, *i32, ?*Player, !String, List<String>)
+// =========================================================================
+
+// Analyse une expression de type (modificateurs préfixes *, ?, ! puis nom/générique).
+static TypeExpr *parse_type(Parser *p) {
+    Token tok = peek(p);
+
+    // Modificateurs préfixes collés au type : *T, ?T, !T
+    if (tok.kind == TOKEN_STAR || tok.kind == TOKEN_QUESTION || tok.kind == TOKEN_BANG) {
+        advance(p);
+        TypeExpr *node = (TypeExpr *)arena_alloc(p->arena, sizeof(TypeExpr));
+        node->line = tok.line;
+        node->col = tok.col;
+        if (tok.kind == TOKEN_STAR) {
+            node->kind = TYPE_POINTER;
+        } else if (tok.kind == TOKEN_QUESTION) {
+            node->kind = TYPE_OPTIONAL;
+        } else {
+            node->kind = TYPE_FALLIBLE;
+        }
+        node->as.modifier.inner = parse_type(p);
+        return node;
+    }
+
+    // Type primitif ou identifiant de type (String, Player, List<T>...)
+    if (is_primitive_type(tok.kind) || tok.kind == TOKEN_IDENT) {
+        Token name = advance(p);
+
+        // Cas générique : List<String>, Map<String, i32>
+        if (match(p, TOKEN_LT)) {
+            TypeExpr **args = NULL;
+            size_t count = 0;
+            size_t cap = 0;
+
+            if (!check(p, TOKEN_GT)) {
+                for (;;) {
+                    if (count == cap) {
+                        cap = (cap == 0) ? 4 : cap * 2;
+                        args = (TypeExpr **)realloc(args, cap * sizeof(TypeExpr *));
+                    }
+                    args[count++] = parse_type(p);
+                    if (!match(p, TOKEN_COMMA)) {
+                        break;
+                    }
+                }
+            }
+            expect(p, TOKEN_GT, "'>' attendu après les paramètres de type générique");
+
+            TypeExpr *node = (TypeExpr *)arena_alloc(p->arena, sizeof(TypeExpr));
+            node->kind = TYPE_GENERIC;
+            node->line = name.line;
+            node->col = name.col;
+            node->as.generic.name = name;
+            node->as.generic.arg_count = count;
+            if (count > 0) {
+                node->as.generic.type_args = (TypeExpr **)arena_alloc(p->arena, count * sizeof(TypeExpr *));
+                memcpy(node->as.generic.type_args, args, count * sizeof(TypeExpr *));
+            }
+            free(args);
+            return node;
+        }
+
+        TypeExpr *node = (TypeExpr *)arena_alloc(p->arena, sizeof(TypeExpr));
+        node->kind = TYPE_SIMPLE;
+        node->line = name.line;
+        node->col = name.col;
+        node->as.simple.name = name;
+        return node;
+    }
+
+    parser_error(p, tok, "Nom de type attendu");
+    advance(p);
+    return NULL;
+}
+
+// =========================================================================
+// Parsing des Expressions (Descente Récursive par priorité d'opérateurs)
+// =========================================================================
+
+// Alloue un nœud Expr dans l'arène avec son kind et sa position.
+static Expr *new_expr(Parser *p, ExprKind kind, Token tok) {
+    Expr *e = (Expr *)arena_alloc(p->arena, sizeof(Expr));
+    e->kind = kind;
+    e->line = tok.line;
+    e->col = tok.col;
+    return e;
+}
+
+// Analyse une expression primaire : littéraux, identifiants, parenthèses, cast primitif.
+static Expr *parse_primary(Parser *p) {
+    Token tok = peek(p);
+
+    if (tok.kind == TOKEN_INT_LIT) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_INT, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+    if (tok.kind == TOKEN_FLOAT_LIT) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_FLOAT, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+    if (tok.kind == TOKEN_STRING_LIT) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_STRING, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+    if (tok.kind == TOKEN_CHAR_LIT) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_CHAR, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+    if (tok.kind == TOKEN_TRUE || tok.kind == TOKEN_FALSE) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_BOOL, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+    if (tok.kind == TOKEN_NONE) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_NONE, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+    if (tok.kind == TOKEN_IDENT) {
+        advance(p);
+        Expr *e = new_expr(p, EXPR_IDENT, tok);
+        e->as.literal.token = tok;
+        return e;
+    }
+
+    // Conversion explicite sur type primitif : ex. f64(x), i32(y)
+    if (is_primitive_type(tok.kind) && tok.kind != TOKEN_VOID && peek_at(p, 1).kind == TOKEN_LPAREN) {
+        TypeExpr *target = parse_type(p);
+        expect(p, TOKEN_LPAREN, "'(' attendu après le type de conversion");
+        Expr *inner = parse_expr(p);
+        expect(p, TOKEN_RPAREN, "')' attendu après l'expression convertie");
+
+        Expr *e = new_expr(p, EXPR_CAST, tok);
+        e->as.cast.target_type = target;
+        e->as.cast.expr = inner;
+        return e;
+    }
+
+    // Expression entre parenthèses : (a + b)
+    if (match(p, TOKEN_LPAREN)) {
+        Expr *inner = parse_expr(p);
+        expect(p, TOKEN_RPAREN, "')' attendu après l'expression");
+        return inner;
+    }
+
+    parser_error(p, tok, "Expression attendue");
+    advance(p);
+    return NULL;
+}
+
+// Analyse les appels de fonction postfixés : callee(arg1, arg2, ...).
+static Expr *parse_call(Parser *p) {
+    Expr *expr = parse_primary(p);
+
+    while (match(p, TOKEN_LPAREN)) {
+        Token lparen = peek_at(p, 0);
+        Expr **args = NULL;
+        size_t count = 0;
+        size_t cap = 0;
+
+        if (!check(p, TOKEN_RPAREN)) {
+            for (;;) {
+                if (count == cap) {
+                    cap = (cap == 0) ? 4 : cap * 2;
+                    args = (Expr **)realloc(args, cap * sizeof(Expr *));
+                }
+                args[count++] = parse_expr(p);
+                if (!match(p, TOKEN_COMMA)) {
+                    break;
+                }
+            }
+        }
+        expect(p, TOKEN_RPAREN, "')' attendu après les arguments de l'appel");
+
+        Expr *call = new_expr(p, EXPR_CALL, lparen);
+        if (expr != NULL) {
+            call->line = expr->line;
+            call->col = expr->col;
+        }
+        call->as.call.callee = expr;
+        call->as.call.arg_count = count;
+        if (count > 0) {
+            call->as.call.args = (Expr **)arena_alloc(p->arena, count * sizeof(Expr *));
+            memcpy(call->as.call.args, args, count * sizeof(Expr *));
+        }
+        free(args);
+        expr = call;
+    }
+
+    return expr;
+}
+
+// Analyse les opérateurs unaires préfixes : -x, !flag, *ptr, &x.
+static Expr *parse_unary(Parser *p) {
+    Token tok = peek(p);
+    if (tok.kind == TOKEN_MINUS || tok.kind == TOKEN_BANG ||
+        tok.kind == TOKEN_STAR || tok.kind == TOKEN_AMP) {
+        advance(p);
+        Expr *operand = parse_unary(p);
+        Expr *e = new_expr(p, EXPR_UNARY, tok);
+        e->as.unary.op = tok.kind;
+        e->as.unary.operand = operand;
+        return e;
+    }
+    return parse_call(p);
+}
+
+// Analyse la multiplication, la division et le modulo (*, /, %).
+static Expr *parse_factor(Parser *p) {
+    Expr *left = parse_unary(p);
+    while (check(p, TOKEN_STAR) || check(p, TOKEN_SLASH) || check(p, TOKEN_PERCENT)) {
+        Token op = advance(p);
+        Expr *right = parse_unary(p);
+        Expr *bin = new_expr(p, EXPR_BINARY, op);
+        bin->as.binary.op = op.kind;
+        bin->as.binary.left = left;
+        bin->as.binary.right = right;
+        left = bin;
+    }
+    return left;
+}
+
+// Analyse l'addition et la soustraction (+, -).
+static Expr *parse_term(Parser *p) {
+    Expr *left = parse_factor(p);
+    while (check(p, TOKEN_PLUS) || check(p, TOKEN_MINUS)) {
+        Token op = advance(p);
+        Expr *right = parse_factor(p);
+        Expr *bin = new_expr(p, EXPR_BINARY, op);
+        bin->as.binary.op = op.kind;
+        bin->as.binary.left = left;
+        bin->as.binary.right = right;
+        left = bin;
+    }
+    return left;
+}
+
+// Analyse les comparaisons (<, <=, >, >=).
+static Expr *parse_comparison(Parser *p) {
+    Expr *left = parse_term(p);
+    while (check(p, TOKEN_LT) || check(p, TOKEN_LT_EQ) ||
+           check(p, TOKEN_GT) || check(p, TOKEN_GT_EQ)) {
+        Token op = advance(p);
+        Expr *right = parse_term(p);
+        Expr *bin = new_expr(p, EXPR_BINARY, op);
+        bin->as.binary.op = op.kind;
+        bin->as.binary.left = left;
+        bin->as.binary.right = right;
+        left = bin;
+    }
+    return left;
+}
+
+// Analyse les tests d'égalité (==, !=).
+static Expr *parse_equality(Parser *p) {
+    Expr *left = parse_comparison(p);
+    while (check(p, TOKEN_EQ_EQ) || check(p, TOKEN_BANG_EQ)) {
+        Token op = advance(p);
+        Expr *right = parse_comparison(p);
+        Expr *bin = new_expr(p, EXPR_BINARY, op);
+        bin->as.binary.op = op.kind;
+        bin->as.binary.left = left;
+        bin->as.binary.right = right;
+        left = bin;
+    }
+    return left;
+}
+
+// Analyse le ET logique (&&).
+static Expr *parse_and(Parser *p) {
+    Expr *left = parse_equality(p);
+    while (check(p, TOKEN_AMP_AMP)) {
+        Token op = advance(p);
+        Expr *right = parse_equality(p);
+        Expr *bin = new_expr(p, EXPR_BINARY, op);
+        bin->as.binary.op = op.kind;
+        bin->as.binary.left = left;
+        bin->as.binary.right = right;
+        left = bin;
+    }
+    return left;
+}
+
+// Analyse le OU logique (||) : niveau le plus bas des expressions.
+static Expr *parse_or(Parser *p) {
+    Expr *left = parse_and(p);
+    while (check(p, TOKEN_PIPE_PIPE)) {
+        Token op = advance(p);
+        Expr *right = parse_and(p);
+        Expr *bin = new_expr(p, EXPR_BINARY, op);
+        bin->as.binary.op = op.kind;
+        bin->as.binary.left = left;
+        bin->as.binary.right = right;
+        left = bin;
+    }
+    return left;
+}
+
+// Point d'entrée pour analyser n'importe quelle expression.
+static Expr *parse_expr(Parser *p) {
+    return parse_or(p);
+}
+
+// =========================================================================
+// Parsing des Instructions (Statements)
+// =========================================================================
+
+// Alloue un nœud Stmt dans l'arène avec son kind et sa position.
+static Stmt *new_stmt(Parser *p, StmtKind kind, Token tok) {
+    Stmt *s = (Stmt *)arena_alloc(p->arena, sizeof(Stmt));
+    s->kind = kind;
+    s->line = tok.line;
+    s->col = tok.col;
+    return s;
+}
+
+// Vérifie que l'instruction se termine proprement par une fin de ligne ou '}'.
+static void expect_stmt_end(Parser *p) {
+    if (check(p, TOKEN_NEWLINE)) {
+        advance(p);
+        return;
+    }
+    if (check(p, TOKEN_RBRACE) || check(p, TOKEN_EOF)) {
+        return;
+    }
+    parser_error(p, peek(p), "Fin de ligne attendue après l'instruction");
+}
+
+// Analyse une déclaration `var Type nom = expr` ou `const Type nom = expr`.
+static Stmt *parse_var_decl(Parser *p) {
+    Token kw = advance(p); // TOKEN_VAR ou TOKEN_CONST
+    bool is_const = (kw.kind == TOKEN_CONST);
+
+    TypeExpr *type = parse_type(p);
+    Token name = expect(p, TOKEN_IDENT, "Nom de variable attendu");
+
+    Expr *init = NULL;
+    if (match(p, TOKEN_EQ)) {
+        init = parse_expr(p);
+    } else if (is_const) {
+        parser_error(p, name, "Une constante `const` doit être initialisée avec '='");
+    }
+
+    expect_stmt_end(p);
+
+    Stmt *stmt = new_stmt(p, STMT_VAR_DECL, kw);
+    stmt->as.var_decl.is_const = is_const;
+    stmt->as.var_decl.type = type;
+    stmt->as.var_decl.name = name;
+    stmt->as.var_decl.init = init;
+    return stmt;
+}
+
+// Analyse un `if (cond) { ... }` suivi éventuellement d'un `else` sur la ligne suivante.
+static Stmt *parse_if_stmt(Parser *p) {
+    Token kw = advance(p); // TOKEN_IF
+    expect(p, TOKEN_LPAREN, "'(' attendu après 'if'");
+    Expr *cond = parse_expr(p);
+    expect(p, TOKEN_RPAREN, "')' attendu après la condition du 'if'");
+
+    skip_newlines(p);
+    Stmt *then_branch = parse_block(p);
+
+    // En Crux, `else` se place sur une nouvelle ligne après '}'.
+    // On regarde après les sauts de ligne s'il y a un `else`.
+    Stmt *else_branch = NULL;
+    size_t saved_pos = p->pos;
+    skip_newlines(p);
+    if (match(p, TOKEN_ELSE)) {
+        skip_newlines(p);
+        if (check(p, TOKEN_IF)) {
+            else_branch = parse_if_stmt(p);
+        } else {
+            else_branch = parse_block(p);
+        }
+    } else {
+        p->pos = saved_pos;
+    }
+
+    Stmt *stmt = new_stmt(p, STMT_IF, kw);
+    stmt->as.if_stmt.condition = cond;
+    stmt->as.if_stmt.then_branch = then_branch;
+    stmt->as.if_stmt.else_branch = else_branch;
+    return stmt;
+}
+
+// Analyse la boucle unique `for (...)` : infinie, plage `0..10`, ou condition.
+static Stmt *parse_for_stmt(Parser *p) {
+    Token kw = advance(p); // TOKEN_FOR
+    expect(p, TOKEN_LPAREN, "'(' attendu après 'for'");
+
+    // Cas 1 : boucle infinie `for () { ... }`
+    if (match(p, TOKEN_RPAREN)) {
+        skip_newlines(p);
+        Stmt *body = parse_block(p);
+        Stmt *stmt = new_stmt(p, STMT_FOR_INF, kw);
+        stmt->as.for_inf.body = body;
+        return stmt;
+    }
+
+    // Cas 2 : boucle sur plage `for (i32 i in 0..10) { ... }`
+    if ((is_primitive_type(peek(p).kind) || peek(p).kind == TOKEN_IDENT) &&
+        peek_at(p, 1).kind == TOKEN_IDENT &&
+        peek_at(p, 2).kind == TOKEN_IN) {
+        TypeExpr *var_type = parse_type(p);
+        Token var_name = advance(p); // IDENT
+        advance(p);                  // IN
+
+        Expr *start = parse_expr(p);
+        expect(p, TOKEN_DOT_DOT, "'..' attendu dans la boucle for sur plage");
+        Expr *end = parse_expr(p);
+        expect(p, TOKEN_RPAREN, "')' attendu après l'en-tête du 'for'");
+
+        skip_newlines(p);
+        Stmt *body = parse_block(p);
+
+        Stmt *stmt = new_stmt(p, STMT_FOR_RANGE, kw);
+        stmt->as.for_range.var_type = var_type;
+        stmt->as.for_range.var_name = var_name;
+        stmt->as.for_range.start = start;
+        stmt->as.for_range.end = end;
+        stmt->as.for_range.body = body;
+        return stmt;
+    }
+
+    // Cas 3 : boucle conditionnelle `for (cond) { ... }`
+    Expr *cond = parse_expr(p);
+    expect(p, TOKEN_RPAREN, "')' attendu après la condition du 'for'");
+    skip_newlines(p);
+    Stmt *body = parse_block(p);
+
+    Stmt *stmt = new_stmt(p, STMT_FOR_COND, kw);
+    stmt->as.for_cond.condition = cond;
+    stmt->as.for_cond.body = body;
+    return stmt;
+}
+
+// Analyse `return` ou `return expr`.
+static Stmt *parse_return_stmt(Parser *p) {
+    Token kw = advance(p); // TOKEN_RETURN
+    Expr *value = NULL;
+    if (!check(p, TOKEN_NEWLINE) && !check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        value = parse_expr(p);
+    }
+    expect_stmt_end(p);
+
+    Stmt *stmt = new_stmt(p, STMT_RETURN, kw);
+    stmt->as.return_stmt.value = value;
+    return stmt;
+}
+
+// Analyse un bloc `{ stmt1; stmt2; ... }`.
+static Stmt *parse_block(Parser *p) {
+    Token lbrace = expect(p, TOKEN_LBRACE, "'{' attendu pour ouvrir un bloc");
+
+    Stmt **stmts = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+
+    skip_newlines(p);
+    while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        Stmt *s = parse_stmt(p);
+        if (s != NULL) {
+            if (count == cap) {
+                cap = (cap == 0) ? 8 : cap * 2;
+                stmts = (Stmt **)realloc(stmts, cap * sizeof(Stmt *));
+            }
+            stmts[count++] = s;
+        }
+        skip_newlines(p);
+    }
+
+    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le bloc");
+
+    Stmt *block = new_stmt(p, STMT_BLOCK, lbrace);
+    block->as.block.count = count;
+    if (count > 0) {
+        block->as.block.stmts = (Stmt **)arena_alloc(p->arena, count * sizeof(Stmt *));
+        memcpy(block->as.block.stmts, stmts, count * sizeof(Stmt *));
+    }
+    free(stmts);
+    return block;
+}
+
+// Analyse une instruction quelconque à l'intérieur d'un bloc.
+static Stmt *parse_stmt(Parser *p) {
+    Token tok = peek(p);
+
+    if (tok.kind == TOKEN_VAR || tok.kind == TOKEN_CONST) {
+        return parse_var_decl(p);
+    }
+    if (tok.kind == TOKEN_IF) {
+        return parse_if_stmt(p);
+    }
+    if (tok.kind == TOKEN_FOR) {
+        return parse_for_stmt(p);
+    }
+    if (tok.kind == TOKEN_RETURN) {
+        return parse_return_stmt(p);
+    }
+    if (tok.kind == TOKEN_BREAK) {
+        advance(p);
+        expect_stmt_end(p);
+        return new_stmt(p, STMT_BREAK, tok);
+    }
+    if (tok.kind == TOKEN_CONTINUE) {
+        advance(p);
+        expect_stmt_end(p);
+        return new_stmt(p, STMT_CONTINUE, tok);
+    }
+    if (tok.kind == TOKEN_LBRACE) {
+        return parse_block(p);
+    }
+
+    // Affectation : ident = expr, ident += expr, etc.
+    if (tok.kind == TOKEN_IDENT && is_assign_op(peek_at(p, 1).kind)) {
+        Token target = advance(p);
+        Token op = advance(p);
+        Expr *value = parse_expr(p);
+        expect_stmt_end(p);
+
+        Stmt *stmt = new_stmt(p, STMT_ASSIGN, target);
+        stmt->as.assign.target = target;
+        stmt->as.assign.op = op.kind;
+        stmt->as.assign.value = value;
+        return stmt;
+    }
+
+    // Sinon : instruction d'expression (ex: appel de fonction `print(...)`)
+    Expr *expr = parse_expr(p);
+    expect_stmt_end(p);
+
+    Stmt *stmt = new_stmt(p, STMT_EXPR, tok);
+    stmt->as.expr_stmt.expr = expr;
+    return stmt;
+}
+
+// =========================================================================
+// Parsing des Déclarations au niveau fichier (`op`)
+// =========================================================================
+
+// Analyse une déclaration de fonction : `op TypeRetour nom(Type p1, ...) { ... }`.
+static OpDecl *parse_op_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_OP, "'op' attendu pour déclarer une fonction");
+    TypeExpr *return_type = parse_type(p);
+    Token name = expect(p, TOKEN_IDENT, "Nom de fonction attendu");
+    expect(p, TOKEN_LPAREN, "'(' attendu après le nom de la fonction");
+
+    Param *params = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+
+    if (!check(p, TOKEN_RPAREN)) {
+        for (;;) {
+            if (count == cap) {
+                cap = (cap == 0) ? 4 : cap * 2;
+                params = (Param *)realloc(params, cap * sizeof(Param));
+            }
+            params[count].type = parse_type(p);
+            params[count].name = expect(p, TOKEN_IDENT, "Nom de paramètre attendu");
+            count++;
+            if (!match(p, TOKEN_COMMA)) {
+                break;
+            }
+        }
+    }
+    expect(p, TOKEN_RPAREN, "')' attendu après la liste de paramètres");
+
+    skip_newlines(p);
+    Stmt *body = parse_block(p);
+
+    OpDecl *decl = (OpDecl *)arena_alloc(p->arena, sizeof(OpDecl));
+    decl->return_type = return_type;
+    decl->name = name;
+    decl->param_count = count;
+    if (count > 0) {
+        decl->params = (Param *)arena_alloc(p->arena, count * sizeof(Param));
+        memcpy(decl->params, params, count * sizeof(Param));
+    }
+    free(params);
+    decl->body = body;
+    decl->line = kw.line;
+    decl->col = kw.col;
+    return decl;
+}
+
+// =========================================================================
+// API publique : Tokenisation complète puis Parsing du Programme
+// =========================================================================
+
+// Exécute le Lexer sur tout le fichier et renvoie le tableau de tokens (terminé par EOF).
+static Token *tokenize_all(const char *filename, const char *source, size_t *out_count, bool *had_error) {
+    Lexer lexer;
+    lexer_init(&lexer, source);
+
+    Token *tokens = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+
+    for (;;) {
+        Token tok = lexer_next_token(&lexer);
+        if (tok.kind == TOKEN_ERROR) {
+            fprintf(stderr, "%s:%d:%d: erreur lexicale: %.*s\n",
+                    filename, tok.line, tok.col, (int)tok.length, tok.start);
+            *had_error = true;
+            continue;
+        }
+
+        if (count == cap) {
+            cap = (cap == 0) ? 64 : cap * 2;
+            tokens = (Token *)realloc(tokens, cap * sizeof(Token));
+        }
+        tokens[count++] = tok;
+
+        if (tok.kind == TOKEN_EOF) {
+            break;
+        }
+    }
+
+    *out_count = count;
+    return tokens;
+}
+
+// Parse un fichier source Crux complet et renvoie la racine Program de l'AST.
+Program *parser_parse_source(const char *filename, const char *source, Arena *arena, bool *had_error) {
+    *had_error = false;
+
+    size_t token_count = 0;
+    Token *tokens = tokenize_all(filename, source, &token_count, had_error);
+
+    Parser p;
+    p.filename = filename;
+    p.tokens = tokens;
+    p.count = token_count;
+    p.pos = 0;
+    p.arena = arena;
+    p.had_error = *had_error;
+
+    OpDecl **ops = NULL;
+    size_t op_count = 0;
+    size_t op_cap = 0;
+
+    skip_newlines(&p);
+    while (!check(&p, TOKEN_EOF)) {
+        if (check(&p, TOKEN_OP)) {
+            OpDecl *decl = parse_op_decl(&p);
+            if (op_count == op_cap) {
+                op_cap = (op_cap == 0) ? 8 : op_cap * 2;
+                ops = (OpDecl **)realloc(ops, op_cap * sizeof(OpDecl *));
+            }
+            ops[op_count++] = decl;
+        } else {
+            parser_error(&p, peek(&p), "Déclaration 'op' attendue au niveau global (v0.1)");
+            advance(&p);
+        }
+        skip_newlines(&p);
+    }
+
+    Program *program = (Program *)arena_alloc(arena, sizeof(Program));
+    program->op_count = op_count;
+    if (op_count > 0) {
+        program->ops = (OpDecl **)arena_alloc(arena, op_count * sizeof(OpDecl *));
+        memcpy(program->ops, ops, op_count * sizeof(OpDecl *));
+    }
+    free(ops);
+    free(tokens);
+
+    *had_error = p.had_error;
+    return program;
+}
