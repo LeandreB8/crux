@@ -1,0 +1,16 @@
+// Exemple d'interopérabilité C (FFI) avec la bibliothèque mathématique C `libm` (-lm).
+// Exécution : ./crux run examples/ffi_math.crx -lm
+
+extern "C" {
+    op f64 sqrt(f64 x)
+    op f64 pow(f64 base, f64 exp)
+    op f64 hypot(f64 a, f64 b)
+}
+
+op i32 main(List<String> args) {
+    var f64 h = hypot(3.0, 4.0)
+    var f64 s = sqrt(81.0)
+    var f64 p = pow(2.0, 10.0)
+    print("hypot={h} sqrt={s} pow={p}\n")
+    return 0
+}

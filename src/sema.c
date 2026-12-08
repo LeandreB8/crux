@@ -1574,6 +1574,11 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     result = make_simple_type(s->arena, STYPE_U64);
                     break;
                 }
+                if (slice_eq_cstr(mem.start, mem.length, "cstr")) {
+                    result = make_wrapped_type(s->arena, STYPE_POINTER,
+                                               make_simple_type(s->arena, STYPE_U8));
+                    break;
+                }
                 char buf[256];
                 snprintf(buf, sizeof(buf), "propriété '%.*s' inconnue sur String",
                          (int)mem.length, mem.start);
@@ -2581,9 +2586,12 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 2 : vérifier le corps de chaque `op`
+    // Passe 2 : vérifier le corps de chaque `op` (sauf les prototypes `extern "C"`)
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
+        if (decl->is_extern || decl->body == NULL) {
+            continue;
+        }
         OpSymbol *sym = find_op(&s, decl->name.start, decl->name.length);
         if (sym == NULL) {
             continue;

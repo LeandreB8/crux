@@ -1197,4 +1197,46 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: crux rejette un import introuvable"
 
+# 57. Phase 4.2 : FFI C (`extern "C"` avec libm `-lm` sur examples/ffi_math.crx)
+run_ffi_math=$(./crux run examples/ffi_math.crx -lm)
+if [[ "$run_ffi_math" != "hypot=5 sqrt=9 pow=1024" ]]; then
+    echo "FAIL: sortie inattendue pour ffi_math.crx : '$run_ffi_math'"
+    exit 1
+fi
+echo "PASS: crux run examples/ffi_math.crx -lm -> '$run_ffi_math'"
+
+# 58. Phase 4.2 : FFI C avec une bibliothèque C externe custom + String.cstr (*u8 zéro copie)
+ffi_dir=$(mktemp -d)
+cat > "$ffi_dir/clib.c" << 'EOF'
+#include <stdint.h>
+#include <string.h>
+int32_t clib_count_a(const uint8_t *s) {
+    int32_t n = 0;
+    for (size_t i = 0; s[i] != '\0'; i++) {
+        if (s[i] == 'a') n++;
+    }
+    return n;
+}
+EOF
+gcc -std=c11 -O2 -c "$ffi_dir/clib.c" -o "$ffi_dir/clib.o"
+cat > "$ffi_dir/app.crx" << 'EOF'
+extern "C" {
+    op i32 clib_count_a(*u8 s)
+}
+
+op i32 main(List<String> args) {
+    var String word = "banana"
+    var i32 n = clib_count_a(word.cstr)
+    print("a_count={n}\n")
+    return 0
+}
+EOF
+run_ffi_c=$(./crux run "$ffi_dir/app.crx" "$ffi_dir/clib.o")
+rm -rf "$ffi_dir"
+if [[ "$run_ffi_c" != "a_count=3" ]]; then
+    echo "FAIL: sortie inattendue pour FFI C custom + .cstr : '$run_ffi_c'"
+    exit 1
+fi
+echo "PASS: crux run extern \"C\" + lib C custom + String.cstr -> '$run_ffi_c'"
+
 echo "=== Tous les tests sont passés ==="

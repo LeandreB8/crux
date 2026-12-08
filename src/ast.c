@@ -301,7 +301,7 @@ static void print_enum_decl(const EnumDecl *en, int indent) {
 // Affiche la signature et le corps d'une déclaration `op`.
 static void print_op_decl(const OpDecl *op, int indent) {
     print_indent(indent);
-    printf("OpDecl ");
+    printf("%s ", op->is_extern ? "ExternOpDecl" : "OpDecl");
     print_type(op->return_type);
     printf(" ");
     print_token(op->name);
@@ -315,7 +315,9 @@ static void print_op_decl(const OpDecl *op, int indent) {
         print_token(op->params[i].name);
     }
     printf(")\n");
-    print_stmt(op->body, indent + 1);
+    if (op->body != NULL) {
+        print_stmt(op->body, indent + 1);
+    }
 }
 
 // Affiche une déclaration de `mixin` (champs et méthodes).

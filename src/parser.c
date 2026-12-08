@@ -1081,6 +1081,30 @@ static OpDecl *parse_op_decl(Parser *p) {
     decl->params = params;
     decl->param_count = count;
     decl->body = body;
+    decl->is_extern = false;
+    decl->line = kw.line;
+    decl->col = kw.col;
+    return decl;
+}
+
+// Analyse un prototype de fonction C dans `extern "C" { op Ret nom(Params) }`.
+static OpDecl *parse_extern_op_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_OP, "'op' attendu dans un bloc extern \"C\"");
+    TypeExpr *return_type = parse_type(p);
+    Token name = expect(p, TOKEN_IDENT, "Nom de fonction externe attendu");
+
+    Param *params = NULL;
+    size_t count = 0;
+    parse_param_list(p, &params, &count);
+    expect_stmt_end(p);
+
+    OpDecl *decl = (OpDecl *)arena_alloc(p->arena, sizeof(OpDecl));
+    decl->return_type = return_type;
+    decl->name = name;
+    decl->params = params;
+    decl->param_count = count;
+    decl->body = NULL;
+    decl->is_extern = true;
     decl->line = kw.line;
     decl->col = kw.col;
     return decl;
@@ -1503,6 +1527,26 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                 extends = (ExtendDecl **)realloc(extends, extend_cap * sizeof(ExtendDecl *));
             }
             extends[extend_count++] = decl;
+        } else if (check(&p, TOKEN_EXTERN)) {
+            advance(&p);
+            Token abi = expect(&p, TOKEN_STRING_LIT, "Chaîne ABI \"C\" attendue après 'extern'");
+            if (abi.kind == TOKEN_STRING_LIT &&
+                !(abi.length == 3 && memcmp(abi.start, "\"C\"", 3) == 0)) {
+                parser_error(&p, abi, "Seul extern \"C\" est supporté");
+            }
+            skip_newlines(&p);
+            expect(&p, TOKEN_LBRACE, "'{' attendu après extern \"C\"");
+            skip_newlines(&p);
+            while (!check(&p, TOKEN_RBRACE) && !check(&p, TOKEN_EOF)) {
+                OpDecl *decl = parse_extern_op_decl(&p);
+                if (op_count == op_cap) {
+                    op_cap = (op_cap == 0) ? 8 : op_cap * 2;
+                    ops = (OpDecl **)realloc(ops, op_cap * sizeof(OpDecl *));
+                }
+                ops[op_count++] = decl;
+                skip_newlines(&p);
+            }
+            expect(&p, TOKEN_RBRACE, "'}' attendu pour fermer extern \"C\"");
         } else if (check(&p, TOKEN_OP)) {
             OpDecl *decl = parse_op_decl(&p);
             if (op_count == op_cap) {

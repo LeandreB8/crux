@@ -1441,9 +1441,15 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             } else if (expr->as.member.object != NULL &&
                        expr->as.member.object->resolved_type != NULL &&
                        expr->as.member.object->resolved_type->kind == STYPE_STRING) {
-                fputs("((", cg->out);
-                emit_expr(cg, expr->as.member.object);
-                fputs(").len)", cg->out);
+                if (slice_eq_cstr(expr->as.member.member.start, expr->as.member.member.length, "cstr")) {
+                    fputs("((uint8_t *)((", cg->out);
+                    emit_expr(cg, expr->as.member.object);
+                    fputs(").data))", cg->out);
+                } else {
+                    fputs("((", cg->out);
+                    emit_expr(cg, expr->as.member.object);
+                    fputs(").len)", cg->out);
+                }
             } else if (expr->as.member.object != NULL &&
                        expr->as.member.object->resolved_type != NULL) {
                 const SemaType *ot = expr->as.member.object->resolved_type;
@@ -2756,6 +2762,9 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     }
     for (size_t i = 0; i < program->op_count; i++) {
         if (!is_main_op(program->ops[i])) {
+            if (program->ops[i]->is_extern) {
+                fputs("extern ", out);
+            }
             emit_op_signature(&cg, program->ops[i]);
             fputs(";\n", out);
         }
@@ -2859,19 +2868,12 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         }
     }
 
-    // 2. Définitions complètes de chaque fonction `op`
-    for (size_t i = 0; i < program->extend_count; i++) {
-        const ExtendDecl *ext = program->extends[i];
-        if (cg_is_struct_extend(&cg, ext)) {
-            continue;
-        }
-        for (size_t m = 0; m < ext->method_count; m++) {
-            emit_extend_method_signature(&cg, ext, &ext->methods[m].op);
-            fputs(";\n", out);
-        }
-    }
+    // 2. Définitions complètes de chaque fonction `op` (hors `extern "C"`)
     for (size_t i = 0; i < program->op_count; i++) {
         const OpDecl *op = program->ops[i];
+        if (op->is_extern || op->body == NULL) {
+            continue;
+        }
         cg.current_return_type = op->return_type;
         cg.in_main = is_main_op(op);
         cg.mem_depth = 0;

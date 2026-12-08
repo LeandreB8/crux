@@ -346,7 +346,9 @@ static void make_output_binary_path(const char *crx_path, char *out_buf, size_t 
 
 // Pipeline complet : Lexer -> Parser (+ imports) -> Sema -> Codegen C -> gcc.
 // Si `run_after` vaut true, exécute le binaire puis supprime le binaire temporaire.
-static int run_build_or_run_command(const char *path, bool run_after) {
+// `extra_argv` permet de passer des options linker C (ex: -lm, -lsqlite3, lib.o).
+static int run_build_or_run_command(const char *path, bool run_after,
+                                    int extra_argc, char **extra_argv) {
     Arena arena;
     arena_init(&arena, 0);
 
@@ -383,8 +385,12 @@ static int run_build_or_run_command(const char *path, bool run_after) {
     fclose(c_file);
 
     // Appelle gcc silencieusement pour produire le binaire natif optimisé
-    char cmd[1280];
-    snprintf(cmd, sizeof(cmd), "gcc -std=c11 -O2 -Wall -Wextra \"%s\" -o \"%s\"", c_path, bin_path);
+    char cmd[2048];
+    int pos = snprintf(cmd, sizeof(cmd), "gcc -std=c11 -O2 -Wall -Wextra \"%s\" -o \"%s\"",
+                       c_path, bin_path);
+    for (int i = 0; i < extra_argc && pos > 0 && (size_t)pos < sizeof(cmd) - 2; i++) {
+        pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " \"%s\"", extra_argv[i]);
+    }
     int gcc_status = system(cmd);
     remove(c_path);
 
@@ -447,10 +453,10 @@ int main(int argc, char **argv) {
         return run_emit_c_command(path);
     }
     if (strcmp(cmd, "build") == 0) {
-        return run_build_or_run_command(path, false);
+        return run_build_or_run_command(path, false, argc - 3, argv + 3);
     }
     if (strcmp(cmd, "run") == 0) {
-        return run_build_or_run_command(path, true);
+        return run_build_or_run_command(path, true, argc - 3, argv + 3);
     }
 
     fprintf(stderr, "Erreur: commande inconnue '%s'. Lancez 'crux --help'.\n", cmd);

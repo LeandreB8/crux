@@ -275,7 +275,8 @@ typedef struct {
     Token name;
     Param *params;
     size_t param_count;
-    Stmt *body;
+    Stmt *body;     // NULL si `is_extern == true`
+    bool is_extern; // true pour un prototype dans `extern "C" { ... }`
     int line;
     int col;
 } OpDecl;

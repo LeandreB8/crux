@@ -36,8 +36,8 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 
 ## Phase 4 — v0.4 : Multi-fichiers & FFI C
 - [x] Système de modules (`import`) sans `#include`
-- [ ] Interopérabilité C (`extern "C" { ... }`)
-- [ ] Exemple complet utilisant une lib C externe (ex: SDL ou SQLite)
+- [x] Interopérabilité C (`extern "C" { ... }` + `String.cstr` + flags `-l<lib>`)
+- [x] Exemple complet utilisant une lib C externe (`examples/ffi_math.crx` avec `-lm` + lib C custom)
 
 ## Phase 5 — v0.5 : Outillage & Expérience développeur (IDE)
 - [x] Logo officiel de Crux (SVG/PNG) + icône des fichiers `.crx` dans VS Code
