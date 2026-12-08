@@ -15,8 +15,8 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] **Lexer** complet pour tous les tokens de Crux (y compris les retours à la ligne)
 - [x] **Parser** pour : `op`, `var`, `const`, types primitifs, expressions arithmétiques/booléennes, `if`/`else`, `for`, `return`, appels de fonctions, `print`
 - [x] **Type Checker v0.1** : vérification des déclarations et du typage strict (pas de conversion implicite) + casts `f64(x)`
-- [ ] **Codegen C v0.1** + appel silencieux à `gcc`/`clang` (`crux build` et `crux run`)
-- [ ] Suite de tests end-to-end (`make test`)
+- [x] **Codegen C v0.1** + appel silencieux à `gcc`/`clang` (`crux build` et `crux run`)
+- [x] Suite de tests end-to-end (`make test`)
 
 ## Phase 2 — v0.2 : Mémoire, Strings & Sûreté
 - [ ] Runtime C : `CrxArena` (bloc `mem { ... }`) et `CrxString` (UTF-8 + interpolation `{expr}`)

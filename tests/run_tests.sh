@@ -50,10 +50,10 @@ echo "PASS: crux parse examples/hello.crx"
 echo "PASS: crux check examples/hello.crx"
 
 # 6. Type Checker (Sema) : doit rejeter i32 + f64 (Règle 2 : zéro conversion implicite)
-tmp_bad=$(mktemp --suffix=.crx)
-trap 'rm -f "$tmp_bad"' EXIT
+tmp_file=$(mktemp --suffix=.crx)
+trap 'rm -f "$tmp_file"' EXIT
 
-cat > "$tmp_bad" << 'EOF'
+cat > "$tmp_file" << 'EOF'
 op i32 main(List<String> args) {
     var i32 a = 5
     var f64 b = 2.5
@@ -61,37 +61,55 @@ op i32 main(List<String> args) {
     return 0
 }
 EOF
-if ./crux check "$tmp_bad" >/dev/null 2>&1; then
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
     echo "FAIL: sema aurait dû rejeter i32 + f64"
     exit 1
 fi
 echo "PASS: sema rejette i32 + f64 (typage strict)"
 
 # 7. Type Checker (Sema) : doit rejeter la modification d'une const
-cat > "$tmp_bad" << 'EOF'
+cat > "$tmp_file" << 'EOF'
 op i32 main(List<String> args) {
     const i32 x = 10
     x = 20
     return 0
 }
 EOF
-if ./crux check "$tmp_bad" >/dev/null 2>&1; then
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
     echo "FAIL: sema aurait dû rejeter la modification d'une const"
     exit 1
 fi
 echo "PASS: sema rejette la modification d'une const"
 
-# 8. Type Checker (Sema) : doit accepter le cast explicite f64(a) + b
-cat > "$tmp_bad" << 'EOF'
+# 8. End-to-end : crux run examples/hello.crx
+run_hello=$(./crux run examples/hello.crx)
+if [[ "$run_hello" != "Bonjour depuis Crux ! Resultat = 42" ]]; then
+    echo "FAIL: sortie inattendue pour hello.crx : '$run_hello'"
+    exit 1
+fi
+echo "PASS: crux run examples/hello.crx -> '$run_hello'"
+
+# 9. End-to-end : boucle for (plage), cast explicite f64(x), fonction définie après main
+cat > "$tmp_file" << 'EOF'
 op i32 main(List<String> args) {
-    var i32 a = 5
-    var f64 b = 2.5
-    var f64 c = f64(a) + b
-    print("c = {c}\n")
+    var i32 total = 0
+    for (i32 i in 1..6) {
+        total += double_val(i)
+    }
+    var f64 half = f64(total) / 2.0
+    print("total={total} half={half}\n")
     return 0
 }
+
+op i32 double_val(i32 n) {
+    return n * 2
+}
 EOF
-./crux check "$tmp_bad" | grep -q "OK"
-echo "PASS: sema accepte le cast explicite f64(a) + b"
+run_loop=$(./crux run "$tmp_file")
+if [[ "$run_loop" != "total=30 half=15" ]]; then
+    echo "FAIL: sortie inattendue pour boucle+cast : '$run_loop'"
+    exit 1
+fi
+echo "PASS: crux run (for 1..6, cast f64, ordre libre des op) -> '$run_loop'"
 
 echo "=== Tous les tests sont passés ==="
