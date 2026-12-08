@@ -32,5 +32,7 @@ Toujours respecter [docs/spec.md](docs/spec.md) :
 
 ## 3. Conventions de code du compilateur (C11)
 * Compiler avec `-std=c11 -Wall -Wextra -Werror -g` (zéro warning toléré).
+* Utiliser **uniquement des commentaires `//`** dans les fichiers `.c` et `.h` (jamais `/* ... */`).
+* Mettre un commentaire `//` clair au-dessus de chaque fonction expliquant son rôle, et commenter les points techniques non évidents.
 * Mettre à jour `docs/roadmap.md` et `docs/spec.md` dès qu'un jalon est terminé ou qu'une règle évolue.
 * Ajouter au moins un test dans `tests/` pour chaque fonctionnalité implémentée.

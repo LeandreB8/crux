@@ -1,8 +1,12 @@
+#include "lexer.h"
+
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CRUX_VERSION "0.1.0-dev"
 
+// Affiche l'aide et les commandes disponibles du compilateur crux.
 static void print_usage(void) {
     printf("Crux %s - Compilateur du langage Crux (.crx)\n\n", CRUX_VERSION);
     printf("Usage:\n");
@@ -12,6 +16,77 @@ static void print_usage(void) {
     printf("  crux --version             Affiche la version de Crux\n");
 }
 
+// Lit un fichier entier en mémoire dans un buffer terminé par '\0'.
+// L'appelant doit libérer le pointeur retourné avec free().
+static char *read_file(const char *path) {
+    FILE *file = fopen(path, "rb");
+    if (file == NULL) {
+        fprintf(stderr, "Erreur: impossible d'ouvrir '%s'.\n", path);
+        return NULL;
+    }
+
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        return NULL;
+    }
+    long size = ftell(file);
+    if (size < 0) {
+        fclose(file);
+        return NULL;
+    }
+    rewind(file);
+
+    char *buffer = (char *)malloc((size_t)size + 1);
+    if (buffer == NULL) {
+        fprintf(stderr, "Erreur: mémoire insuffisante pour lire '%s'.\n", path);
+        fclose(file);
+        return NULL;
+    }
+
+    size_t bytes_read = fread(buffer, 1, (size_t)size, file);
+    buffer[bytes_read] = '\0';
+    fclose(file);
+    return buffer;
+}
+
+// Exécute la commande `crux lex <fichier.crx>` et affiche chaque token lu.
+static int run_lex_command(const char *path) {
+    char *source = read_file(path);
+    if (source == NULL) {
+        return 1;
+    }
+
+    Lexer lexer;
+    lexer_init(&lexer, source);
+
+    int errors = 0;
+    for (;;) {
+        Token tok = lexer_next_token(&lexer);
+
+        if (tok.kind == TOKEN_ERROR) {
+            fprintf(stderr, "%s:%d:%d: erreur lexicale: %.*s\n",
+                    path, tok.line, tok.col, (int)tok.length, tok.start);
+            errors++;
+            continue;
+        }
+
+        if (tok.kind == TOKEN_NEWLINE) {
+            printf("%4d:%-3d %-12s \\n\n", tok.line, tok.col, token_kind_name(tok.kind));
+        } else if (tok.kind == TOKEN_EOF) {
+            printf("%4d:%-3d %-12s\n", tok.line, tok.col, token_kind_name(tok.kind));
+            break;
+        } else {
+            printf("%4d:%-3d %-12s %.*s\n",
+                   tok.line, tok.col, token_kind_name(tok.kind),
+                   (int)tok.length, tok.start);
+        }
+    }
+
+    free(source);
+    return errors > 0 ? 1 : 0;
+}
+
+// Point d'entrée principal du CLI `crux`.
 int main(int argc, char **argv) {
     if (argc < 2) {
         print_usage();
@@ -36,6 +111,10 @@ int main(int argc, char **argv) {
     const char *cmd = argv[1];
     const char *path = argv[2];
 
-    printf("[crux] Commande '%s' sur '%s' (pipeline en construction - Phase 1).\n", cmd, path);
+    if (strcmp(cmd, "lex") == 0) {
+        return run_lex_command(path);
+    }
+
+    printf("[crux] Commande '%s' sur '%s' (en cours d'implémentation - Phase 1).\n", cmd, path);
     return 0;
 }

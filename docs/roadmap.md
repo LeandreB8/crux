@@ -12,7 +12,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 
 ## Phase 1 — v0.1 : Le cœur procédural (« Hello World » qui compile !)
 - [ ] Utilitaires C du compilateur : `Arena`, `StringSlice`, reporting d'erreurs (ligne/colonne)
-- [ ] **Lexer** complet pour tous les tokens de Crux (y compris les retours à la ligne)
+- [x] **Lexer** complet pour tous les tokens de Crux (y compris les retours à la ligne)
 - [ ] **Parser** pour : `op`, `var`, `const`, types primitifs, expressions arithmétiques/booléennes, `if`/`else`, `for`, `return`, appels de fonctions, `print`
 - [ ] **Type Checker v0.1** : vérification des déclarations et du typage strict (pas de conversion implicite) + casts `f64(x)`
 - [ ] **Codegen C v0.1** + appel silencieux à `gcc`/`clang` (`crux build` et `crux run`)
