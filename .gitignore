@@ -7,6 +7,13 @@ build/
 # Fichiers C temporaires générés par crux
 *.crx.c
 
+# Binaires de benchmark générés
+benchmarks/fib
+benchmarks/fib_c
+benchmarks/fib_rs
+benchmarks/primes
+benchmarks/pi
+
 # Éditeurs / OS
 .DS_Store
 *.swp

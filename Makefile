@@ -5,7 +5,7 @@ TARGET  := crux
 SRCS    := $(wildcard src/*.c)
 OBJS    := $(patsubst src/%.c, build/%.o, $(SRCS))
 
-.PHONY: all clean test
+.PHONY: all clean test bench
 
 all: $(TARGET)
 
@@ -20,6 +20,9 @@ build:
 
 test: $(TARGET)
 	@bash tests/run_tests.sh
+
+bench: $(TARGET)
+	@bash benchmarks/run_bench.sh
 
 clean:
 	rm -rf build $(TARGET)

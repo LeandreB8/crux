@@ -1,0 +1,27 @@
+// Benchmark Crux : comptage des nombres premiers jusqu'à 200 000 (boucles & modulo)
+
+op bool is_prime(i64 n) {
+    if (n < 2) {
+        return false
+    }
+    var i64 d = 2
+    for (d * d <= n) {
+        if (n % d == 0) {
+            return false
+        }
+        d += 1
+    }
+    return true
+}
+
+op i32 main(List<String> args) {
+    const i64 limit = 200000
+    var i64 count = 0
+    for (i64 i in 2..limit) {
+        if (is_prime(i)) {
+            count += 1
+        }
+    }
+    print("primes(< {limit}) = {count}\n")
+    return 0
+}

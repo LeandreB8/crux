@@ -1,0 +1,19 @@
+// Benchmark Crux : approximation de Pi par série de Leibniz (20 millions d'itérations f64)
+
+op f64 compute_pi(i64 iters) {
+    var f64 sum = 0.0
+    var f64 sign = 1.0
+    for (i64 i in 0..iters) {
+        sum += sign / (2.0 * f64(i) + 1.0)
+        sign = -sign
+    }
+    return 4.0 * sum
+}
+
+op i32 main(List<String> args) {
+    const i64 iters = 20000000
+    var f64 pi = compute_pi(iters)
+    var i64 scaled = i64(pi * 1000000.0)
+    print("pi*1e6 = {scaled}\n")
+    return 0
+}

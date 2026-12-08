@@ -1,0 +1,15 @@
+// Benchmark Crux : Fibonacci récursif (n = 36)
+
+op i64 fib(i64 n) {
+    if (n <= 1) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+op i32 main(List<String> args) {
+    const i64 n = 36
+    var i64 res = fib(n)
+    print("fib({n}) = {res}\n")
+    return 0
+}
