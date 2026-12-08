@@ -1,0 +1,8 @@
+// Module utilitaire importé par examples/overview.crx
+
+op i32 clamp_min(i32 val, i32 min_val) {
+    if (val < min_val) {
+        return min_val
+    }
+    return val
+}

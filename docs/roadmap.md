@@ -42,4 +42,12 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 ## Phase 5 — v0.5 : Outillage & Expérience développeur (IDE)
 - [x] Logo officiel de Crux (SVG/PNG) + icône des fichiers `.crx` dans VS Code
 - [x] Snippets d'autocomplétion VS Code (`i8..i64`, `u8..u64`, `f32`/`f64`, blocs `op`/`type`/`for`/`switch`/`mem`)
-- [ ] Serveur LSP intégré (`crux lsp`) : diagnostics d'erreurs en temps réel, autocomplétion contextuelle (`p.`), hover (type au survol) et go-to-definition
+- [x] Serveur LSP intégré (`crux lsp`) : diagnostics d'erreurs en temps réel, autocomplétion contextuelle (`p.`), hover (type au survol) + client VS Code (`extension.js`)
+
+## Phase 6 — v0.6 : Bibliothèque standard (`std/`) écrite en Crux
+- [ ] Résolution `import std/<module>` par le compilateur
+- [ ] `std/math` : `PI`, `E`, `abs`, `min`, `max`, `clamp`, `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`
+- [ ] `std/time` : `now_ms()`, `now_ns()`, `sleep_ms()`, `type Stopwatch`
+- [ ] `std/random` : générateur `Rng` (xorshift64), `range(min, max)`, `next_f64()`
+- [ ] `std/str` : `extend String` (`is_empty`, `contains`, `starts_with`, `trim`, `split`, `parse_i32`)
+- [ ] `std/os` : `env()`, `exit()`, `cwd()`, `exec()`

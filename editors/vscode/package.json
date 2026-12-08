@@ -5,6 +5,10 @@
   "version": "0.1.0",
   "publisher": "crux-lang",
   "icon": "icons/crux.png",
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:crux"
+  ],
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -12,6 +16,16 @@
     "Programming Languages"
   ],
   "contributes": {
+    "configuration": {
+      "title": "Crux",
+      "properties": {
+        "crux.compilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "Chemin optionnel vers le binaire crux (détecté automatiquement par défaut)"
+        }
+      }
+    },
     "languages": [
       {
         "id": "crux",

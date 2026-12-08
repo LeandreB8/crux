@@ -4,6 +4,7 @@
 #include "ast.h"
 #include "codegen.h"
 #include "lexer.h"
+#include "lsp.h"
 #include "parser.h"
 #include "sema.h"
 
@@ -24,6 +25,7 @@ static void print_usage(void) {
     printf("  crux emit-c <fichier.crx>  Affiche le code C11 généré (debug)\n");
     printf("  crux lex <fichier.crx>     Affiche les tokens du fichier (debug)\n");
     printf("  crux parse <fichier.crx>   Affiche l'AST du fichier (debug)\n");
+    printf("  crux lsp                   Lance le serveur LSP (VS Code / IDE)\n");
     printf("  crux --version             Affiche la version de Crux\n");
 }
 
@@ -430,6 +432,10 @@ int main(int argc, char **argv) {
     if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
         print_usage();
         return 0;
+    }
+
+    if (strcmp(argv[1], "lsp") == 0) {
+        return lsp_run_server();
     }
 
     if (argc < 3) {

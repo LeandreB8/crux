@@ -1239,4 +1239,37 @@ if [[ "$run_ffi_c" != "a_count=3" ]]; then
 fi
 echo "PASS: crux run extern \"C\" + lib C custom + String.cstr -> '$run_ffi_c'"
 
+# 59. Phase 5 : Serveur LSP intégré (`crux lsp`) — initialize, diagnostics, completion, hover
+lsp_out=$(python3 - << 'PYEOF'
+import json, subprocess
+
+def pack(obj):
+    data = json.dumps(obj).encode('utf-8')
+    return f"Content-Length: {len(data)}\r\n\r\n".encode('utf-8') + data
+
+src = "enum State { Idle, Running }\nop i32 main(List<String> args) {\n    var i32 a = 1\n    var f64 b = 2.0\n    var f64 c = a + b\n    var State s = State.\n    return 0\n}\n"
+
+payload = b"".join([
+    pack({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+    pack({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file:///test.crx", "text": src}}}),
+    pack({"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {"textDocument": {"uri": "file:///test.crx"}, "position": {"line": 5, "character": 24}}}),
+    pack({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file:///test.crx"}, "position": {"line": 0, "character": 7}}}),
+    pack({"jsonrpc": "2.0", "id": 4, "method": "shutdown", "params": None}),
+    pack({"jsonrpc": "2.0", "method": "exit", "params": None}),
+])
+
+res = subprocess.run(["./crux", "lsp"], input=payload, stdout=subprocess.PIPE, check=True)
+out = res.stdout.decode("utf-8")
+assert "publishDiagnostics" in out, "Missing publishDiagnostics"
+assert "Idle" in out and "Running" in out, "Missing enum completion"
+assert "enum State" in out, "Missing hover info"
+print("LSP_OK")
+PYEOF
+)
+if [[ "$lsp_out" != "LSP_OK" ]]; then
+    echo "FAIL: test crux lsp échoué : '$lsp_out'"
+    exit 1
+fi
+echo "PASS: crux lsp (initialize, diagnostics temps réel, completion enum, hover)"
+
 echo "=== Tous les tests sont passés ==="

@@ -112,7 +112,15 @@
         },
         {
           "name": "support.type.builtin.crux",
-          "match": "\\b(String|List|Map|Set)\\b"
+          "match": "\\b(String|List|Dict|Set|Stack|Queue)\\b"
+        },
+        {
+          "name": "entity.other.inherited-class.mixin.crux",
+          "match": "\\b(Equatable|Comparable)\\b"
+        },
+        {
+          "name": "support.class.builtin.crux",
+          "match": "\\bfs(?=\\.)"
         },
         {
           "name": "entity.name.type.crux",
@@ -152,7 +160,15 @@
       "patterns": [
         {
           "name": "support.function.builtin.crux",
-          "match": "\\bprint(?=\\s*\\()"
+          "match": "\\b(print|input|error)(?=\\s*\\()"
+        },
+        {
+          "name": "support.function.introspection.crux",
+          "match": "(?<=\\.)(type_name|field_count|fields|methods|to_s|push|pop|peek|clear|is_empty|set|get|has|add|remove|read|write|exists)(?=\\s*\\()"
+        },
+        {
+          "name": "variable.other.property.builtin.crux",
+          "match": "(?<=\\.)(len|cstr)\\b"
         },
         {
           "name": "entity.name.function.crux",
