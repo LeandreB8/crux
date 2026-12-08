@@ -136,6 +136,16 @@ static void print_expr(const Expr *expr, int indent) {
             printf(")\n");
             print_expr(expr->as.member.object, indent + 1);
             break;
+        case EXPR_INDEX:
+            printf("Index\n");
+            print_expr(expr->as.index_expr.target, indent + 1);
+            print_expr(expr->as.index_expr.index, indent + 1);
+            break;
+        case EXPR_GENERIC_NEW:
+            printf("GenericNew(");
+            print_type(expr->as.generic_new.type);
+            printf(")\n");
+            break;
         case EXPR_INTERP:
             printf("Interp (%zu parts)\n", expr->as.interp.part_count);
             for (size_t i = 0; i < expr->as.interp.part_count; i++) {
@@ -228,6 +238,16 @@ static void print_stmt(const Stmt *stmt, int indent) {
             printf("End:\n");
             print_expr(stmt->as.for_range.end, indent + 2);
             print_stmt(stmt->as.for_range.body, indent + 1);
+            break;
+
+        case STMT_FOR_IN:
+            printf("ForIn(");
+            print_type(stmt->as.for_in.var_type);
+            printf(" ");
+            print_token(stmt->as.for_in.var_name);
+            printf(")\n");
+            print_expr(stmt->as.for_in.iterable, indent + 1);
+            print_stmt(stmt->as.for_in.body, indent + 1);
             break;
 
         case STMT_FOR_COND:

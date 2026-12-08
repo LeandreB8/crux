@@ -130,7 +130,6 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
         case STYPE_F32:           snprintf(buf, buf_size, "f32"); break;
         case STYPE_F64:           snprintf(buf, buf_size, "f64"); break;
         case STYPE_STRING:        snprintf(buf, buf_size, "String"); break;
-        case STYPE_LIST_STRING:   snprintf(buf, buf_size, "List<String>"); break;
         case STYPE_INT_UNTYPED:   snprintf(buf, buf_size, "entier"); break;
         case STYPE_FLOAT_UNTYPED: snprintf(buf, buf_size, "flottant"); break;
         case STYPE_NONE:          snprintf(buf, buf_size, "none"); break;
@@ -151,6 +150,24 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
             char inner_buf[128];
             sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
             snprintf(buf, buf_size, "!%s", inner_buf);
+            break;
+        }
+        case STYPE_LIST: {
+            char inner_buf[128];
+            sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
+            snprintf(buf, buf_size, "List<%s>", inner_buf);
+            break;
+        }
+        case STYPE_STACK: {
+            char inner_buf[128];
+            sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
+            snprintf(buf, buf_size, "Stack<%s>", inner_buf);
+            break;
+        }
+        case STYPE_QUEUE: {
+            char inner_buf[128];
+            sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
+            snprintf(buf, buf_size, "Queue<%s>", inner_buf);
             break;
         }
         case STYPE_ENUM:
@@ -189,7 +206,8 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
     if (a->kind != b->kind) {
         return false;
     }
-    if (a->kind == STYPE_POINTER || a->kind == STYPE_OPTIONAL || a->kind == STYPE_FALLIBLE) {
+    if (a->kind == STYPE_POINTER || a->kind == STYPE_OPTIONAL || a->kind == STYPE_FALLIBLE ||
+        a->kind == STYPE_LIST || a->kind == STYPE_STACK || a->kind == STYPE_QUEUE) {
         return types_equal(a->inner, b->inner);
     }
     if (a->kind == STYPE_ENUM || a->kind == STYPE_STRUCT) {
@@ -565,12 +583,23 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
     }
 
     if (type->kind == TYPE_GENERIC) {
-        if (slice_eq_cstr(type->as.generic.name.start, type->as.generic.name.length, "List") &&
-            type->as.generic.arg_count == 1 &&
-            resolve_type(s, type->as.generic.type_args[0])->kind == STYPE_STRING) {
-            return make_simple_type(s->arena, STYPE_LIST_STRING);
+        Token gname = type->as.generic.name;
+        bool is_list = slice_eq_cstr(gname.start, gname.length, "List");
+        bool is_stack = slice_eq_cstr(gname.start, gname.length, "Stack");
+        bool is_queue = slice_eq_cstr(gname.start, gname.length, "Queue");
+        if ((is_list || is_stack || is_queue) && type->as.generic.arg_count == 1) {
+            SemaType *inner = resolve_type(s, type->as.generic.type_args[0]);
+            if (inner->kind == STYPE_VOID) {
+                sema_error(s, type->line, type->col, "une collection ne peut pas contenir 'void'");
+                return make_simple_type(s->arena, STYPE_ERROR);
+            }
+            SemaTypeKind ck = is_list ? STYPE_LIST : (is_stack ? STYPE_STACK : STYPE_QUEUE);
+            return make_wrapped_type(s->arena, ck, inner);
         }
-        sema_error(s, type->line, type->col, "seul List<String> est supporté pour le moment");
+        char buf[256];
+        snprintf(buf, sizeof(buf), "type générique '%.*s' non supporté ou nombre d'arguments invalide",
+                 (int)gname.length, gname.start);
+        sema_error(s, type->line, type->col, buf);
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
@@ -705,6 +734,50 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
+        // Méthodes natives sur List<T>, Stack<T>, Queue<T>
+        if (st != NULL && (st->kind == STYPE_LIST || st->kind == STYPE_STACK || st->kind == STYPE_QUEUE)) {
+            if (slice_eq_cstr(mname.start, mname.length, "push")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col, "push() attend exactement 1 argument");
+                } else {
+                    SemaType *arg_t = check_expr(s, expr->as.call.args[0]);
+                    if (!types_compatible(s, st->inner, arg_t)) {
+                        char exp_s[64], got_s[64], buf[256];
+                        sema_type_format(st->inner, exp_s, sizeof(exp_s));
+                        sema_type_format(arg_t, got_s, sizeof(got_s));
+                        snprintf(buf, sizeof(buf),
+                                 "push() attend '%s', mais '%s' fourni", exp_s, got_s);
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col, buf);
+                    }
+                }
+                return make_simple_type(s->arena, STYPE_VOID);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "pop") ||
+                slice_eq_cstr(mname.start, mname.length, "peek")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "pop()/peek() ne prend aucun argument");
+                }
+                return make_wrapped_type(s->arena, STYPE_OPTIONAL, st->inner);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "clear")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "clear() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_VOID);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "is_empty")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "is_empty() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            char buf[256];
+            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur cette collection",
+                     (int)mname.length, mname.start);
+            sema_error(s, mname.line, mname.col, buf);
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+
         if (st == NULL || st->kind != STYPE_STRUCT) {
             // Vérifie s'il existe une méthode d'extension (`extend i32`, `extend String`, etc.)
             MethodDecl *em = find_extend_method(s, obj_type, mname.start, mname.length);
@@ -1287,6 +1360,17 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 break;
             }
             const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
+            if (st != NULL && (st->kind == STYPE_LIST || st->kind == STYPE_STACK || st->kind == STYPE_QUEUE)) {
+                if (slice_eq_cstr(mem.start, mem.length, "len")) {
+                    result = make_simple_type(s->arena, STYPE_U64);
+                    break;
+                }
+                char buf[256];
+                snprintf(buf, sizeof(buf), "propriété '%.*s' inconnue sur cette collection",
+                         (int)mem.length, mem.start);
+                sema_error(s, mem.line, mem.col, buf);
+                break;
+            }
             if (st != NULL && st->kind == STYPE_STRUCT) {
                 TypeDecl *td = find_type(s, st->name, st->name_len);
                 TypeDecl *owner = NULL;
@@ -1322,6 +1406,30 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                        "accès membre '.' non supporté sur ce type");
             break;
         }
+
+        case EXPR_INDEX: {
+            SemaType *tt = check_expr(s, expr->as.index_expr.target);
+            SemaType *it = check_expr(s, expr->as.index_expr.index);
+            if (is_error_type(tt) || is_error_type(it)) {
+                break;
+            }
+            const SemaType *col = (tt->kind == STYPE_POINTER) ? tt->inner : tt;
+            if (col == NULL || col->kind != STYPE_LIST) {
+                sema_error(s, expr->line, expr->col, "l'indexation '[i]' est uniquement supportée sur List<T>");
+                break;
+            }
+            if (!is_concrete_int(it) && it->kind != STYPE_INT_UNTYPED) {
+                sema_error(s, expr->as.index_expr.index->line, expr->as.index_expr.index->col,
+                           "l'index d'une List<T> doit être un entier");
+                break;
+            }
+            result = col->inner;
+            break;
+        }
+
+        case EXPR_GENERIC_NEW:
+            result = resolve_type(s, expr->as.generic_new.type);
+            break;
 
         case EXPR_INTERP: {
             for (size_t i = 0; i < expr->as.interp.part_count; i++) {
@@ -1418,6 +1526,9 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         target_type = var->type;
     } else if (target->kind == EXPR_UNARY && target->as.unary.op == TOKEN_STAR) {
         // `*ptr = val` : vérifie que `ptr` est bien un pointeur `*T`
+        target_type = check_expr(s, target);
+    } else if (target->kind == EXPR_INDEX) {
+        // `list[i] = val`
         target_type = check_expr(s, target);
     } else if (target->kind == EXPR_MEMBER) {
         // `Type.static_var = val`, `self.champ = val` ou `obj.champ = val`
@@ -1790,6 +1901,33 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             declare_var(s, stmt->as.for_range.var_name, var_type, false);
             s->loop_depth++;
             check_block(s, stmt->as.for_range.body, false);
+            s->loop_depth--;
+            pop_scope(s);
+            break;
+        }
+
+        case STMT_FOR_IN: {
+            SemaType *var_type = resolve_type(s, stmt->as.for_in.var_type);
+            SemaType *iter_type = check_expr(s, stmt->as.for_in.iterable);
+            if (!is_error_type(iter_type)) {
+                const SemaType *col = (iter_type->kind == STYPE_POINTER) ? iter_type->inner : iter_type;
+                if (col == NULL || col->kind != STYPE_LIST) {
+                    sema_error(s, stmt->as.for_in.iterable->line, stmt->as.for_in.iterable->col,
+                               "la boucle 'for (T x in col)' exige une List<T>");
+                } else if (!is_error_type(var_type) && !types_equal(var_type, col->inner)) {
+                    char v_s[64], e_s[64], buf[256];
+                    sema_type_format(var_type, v_s, sizeof(v_s));
+                    sema_type_format(col->inner, e_s, sizeof(e_s));
+                    snprintf(buf, sizeof(buf),
+                             "type de variable de boucle '%s' incompatible avec les éléments '%s'",
+                             v_s, e_s);
+                    sema_error(s, stmt->line, stmt->col, buf);
+                }
+            }
+            push_scope(s);
+            declare_var(s, stmt->as.for_in.var_name, var_type, false);
+            s->loop_depth++;
+            check_block(s, stmt->as.for_in.body, false);
             s->loop_depth--;
             pop_scope(s);
             break;

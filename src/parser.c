@@ -412,6 +412,21 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     if (tok.kind == TOKEN_IDENT) {
+        // Constructeur de collection générique : `List<i32>()`, `Stack<String>()`, `Queue<i32>()`, etc.
+        bool is_builtin_generic =
+            ((tok.length == 4 && memcmp(tok.start, "List", 4) == 0) ||
+             (tok.length == 5 && memcmp(tok.start, "Stack", 5) == 0) ||
+             (tok.length == 5 && memcmp(tok.start, "Queue", 5) == 0) ||
+             (tok.length == 4 && memcmp(tok.start, "Dict", 4) == 0) ||
+             (tok.length == 3 && memcmp(tok.start, "Set", 3) == 0));
+        if (is_builtin_generic && peek_at(p, 1).kind == TOKEN_LT) {
+            TypeExpr *gtype = parse_type(p);
+            expect(p, TOKEN_LPAREN, "'(' attendu après le type générique");
+            expect(p, TOKEN_RPAREN, "')' attendu après '(' pour instancier la collection");
+            Expr *e = new_expr(p, EXPR_GENERIC_NEW, tok);
+            e->as.generic_new.type = gtype;
+            return e;
+        }
         advance(p);
         Expr *e = new_expr(p, EXPR_IDENT, tok);
         e->as.literal.token = tok;
@@ -491,6 +506,18 @@ static Expr *parse_call(Parser *p) {
             access->as.member.object = expr;
             access->as.member.member = member;
             expr = access;
+        } else if (match(p, TOKEN_LBRACKET)) {
+            Token lb = peek_at(p, 0);
+            Expr *idx = parse_expr(p);
+            expect(p, TOKEN_RBRACKET, "']' attendu après l'index");
+            Expr *indexing = new_expr(p, EXPR_INDEX, lb);
+            if (expr != NULL) {
+                indexing->line = expr->line;
+                indexing->col = expr->col;
+            }
+            indexing->as.index_expr.target = expr;
+            indexing->as.index_expr.index = idx;
+            expr = indexing;
         } else {
             break;
         }
@@ -733,7 +760,7 @@ static Stmt *parse_for_stmt(Parser *p) {
         return stmt;
     }
 
-    // Cas 2 : boucle sur plage `for (i32 i in 0..10) { ... }`
+    // Cas 2 : boucle `for (Type x in ...)` — soit plage `a..b`, soit itération sur collection
     if ((is_primitive_type(peek(p).kind) || peek(p).kind == TOKEN_IDENT) &&
         peek_at(p, 1).kind == TOKEN_IDENT &&
         peek_at(p, 2).kind == TOKEN_IN) {
@@ -741,20 +768,31 @@ static Stmt *parse_for_stmt(Parser *p) {
         Token var_name = advance(p); // IDENT
         advance(p);                  // IN
 
-        Expr *start = parse_expr(p);
-        expect(p, TOKEN_DOT_DOT, "'..' attendu dans la boucle for sur plage");
-        Expr *end = parse_expr(p);
-        expect(p, TOKEN_RPAREN, "')' attendu après l'en-tête du 'for'");
+        Expr *first = parse_expr(p);
+        if (match(p, TOKEN_DOT_DOT)) {
+            Expr *end = parse_expr(p);
+            expect(p, TOKEN_RPAREN, "')' attendu après l'en-tête du 'for'");
+            skip_newlines(p);
+            Stmt *body = parse_block(p);
 
+            Stmt *stmt = new_stmt(p, STMT_FOR_RANGE, kw);
+            stmt->as.for_range.var_type = var_type;
+            stmt->as.for_range.var_name = var_name;
+            stmt->as.for_range.start = first;
+            stmt->as.for_range.end = end;
+            stmt->as.for_range.body = body;
+            return stmt;
+        }
+
+        expect(p, TOKEN_RPAREN, "')' attendu après l'itérable du 'for'");
         skip_newlines(p);
         Stmt *body = parse_block(p);
 
-        Stmt *stmt = new_stmt(p, STMT_FOR_RANGE, kw);
-        stmt->as.for_range.var_type = var_type;
-        stmt->as.for_range.var_name = var_name;
-        stmt->as.for_range.start = start;
-        stmt->as.for_range.end = end;
-        stmt->as.for_range.body = body;
+        Stmt *stmt = new_stmt(p, STMT_FOR_IN, kw);
+        stmt->as.for_in.var_type = var_type;
+        stmt->as.for_in.var_name = var_name;
+        stmt->as.for_in.iterable = first;
+        stmt->as.for_in.body = body;
         return stmt;
     }
 

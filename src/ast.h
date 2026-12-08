@@ -28,7 +28,6 @@ typedef enum {
     STYPE_F32,
     STYPE_F64,
     STYPE_STRING,
-    STYPE_LIST_STRING,  // Utilisé pour `List<String> args` de main
     STYPE_INT_UNTYPED,  // Littéral entier (ex: 42), s'adapte à tout type entier
     STYPE_FLOAT_UNTYPED,// Littéral flottant (ex: 3.14), s'adapte à f32 ou f64
     STYPE_NONE,         // Littéral `none`, compatible uniquement avec ?T
@@ -36,6 +35,9 @@ typedef enum {
     STYPE_POINTER,      // *T (inner pointe vers T)
     STYPE_OPTIONAL,     // ?T (inner pointe vers T)
     STYPE_FALLIBLE,     // !T (inner pointe vers T)
+    STYPE_LIST,         // List<T> (inner pointe vers T)
+    STYPE_STACK,        // Stack<T> (inner pointe vers T)
+    STYPE_QUEUE,        // Queue<T> (inner pointe vers T)
     STYPE_ENUM,         // Type énumération nommé (ex: State)
     STYPE_STRUCT        // Type struct/classe nommé (ex: Player)
 } SemaTypeKind;
@@ -95,6 +97,8 @@ typedef enum {
     EXPR_OR_ELSE,   // maybe else 42 (déballage sûr d'un ?T)
     EXPR_CATCH,     // divide(a, b) catch err { ... } (gestion d'erreur !T)
     EXPR_MEMBER,    // State.Idle, p.name (accès membre / variante d'enum)
+    EXPR_INDEX,     // list[i] (indexation d'une collection)
+    EXPR_GENERIC_NEW, // List<i32>(), Stack<String>(), Queue<i32>()
     EXPR_INTERP     // "Score: {a + b}\n" (chaîne interpolée)
 } ExprKind;
 
@@ -130,6 +134,13 @@ struct Expr {
             Token member;
         } member;
         struct {
+            Expr *target;
+            Expr *index;
+        } index_expr;
+        struct {
+            TypeExpr *type;
+        } generic_new;
+        struct {
             Expr **parts;
             size_t part_count;
         } interp;
@@ -148,6 +159,7 @@ typedef enum {
     STMT_IF,        // if (cond) { ... } else { ... }
     STMT_SWITCH,    // switch (expr) { case v { ... } default { ... } }
     STMT_FOR_RANGE, // for (i32 i in 0..10) { ... }
+    STMT_FOR_IN,    // for (String arg in args) { ... }
     STMT_FOR_COND,  // for (cond) { ... }
     STMT_FOR_INF,   // for () { ... }
     STMT_RETURN,    // return expr  /  return
@@ -211,6 +223,13 @@ struct Stmt {
             Expr *end;
             Stmt *body;
         } for_range;
+
+        struct {
+            TypeExpr *var_type;
+            Token var_name;
+            Expr *iterable;
+            Stmt *body;
+        } for_in;
 
         struct {
             Expr *condition;

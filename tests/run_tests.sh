@@ -970,4 +970,75 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette une méthode en double dans extend"
 
+# 47. Phase 3.6 (Étape 1) : List<T>, Stack<T>, Queue<T>, indexation, for-in, main(args)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    mem {
+        var List<i32> nums = List<i32>()
+        nums.push(10)
+        nums.push(2)
+        nums.push(30)
+        nums[1] = 20
+
+        var i32 sum = 0
+        for (i32 n in nums) {
+            sum += n
+        }
+
+        var Stack<String> st = Stack<String>()
+        st.push("first")
+        st.push("second")
+        var String top = st.pop() else "empty"
+        var String next = st.peek() else "empty"
+
+        var Queue<i32> q = Queue<i32>()
+        q.push(1)
+        q.push(2)
+        var i32 q1 = q.pop() else -1
+        var i32 q2 = q.pop() else -1
+        var i32 q3 = q.pop() else -1
+
+        var bool has_args = args.len >= 1
+        print("sum={sum}|top={top}|next={next}|q={q1},{q2},{q3}|empty={q.is_empty()}|args={has_args}\n")
+    }
+    return 0
+}
+EOF
+run_col=$(./crux run "$tmp_file")
+if [[ "$run_col" != "sum=60|top=second|next=first|q=1,2,-1|empty=true|args=true" ]]; then
+    echo "FAIL: sortie inattendue pour List/Stack/Queue : '$run_col'"
+    exit 1
+fi
+echo "PASS: crux run List<T> + Stack<T> + Queue<T> + for-in + main(args) -> '$run_col'"
+
+# 48. Phase 3.6 : push d'un mauvais type dans List<i32> doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var List<i32> nums = List<i32>()
+    nums.push("bad")
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter nums.push(\"bad\") sur List<i32>"
+    exit 1
+fi
+echo "PASS: sema rejette push() d'un mauvais type sur List<i32>"
+
+# 49. Phase 3.6 : for (f64 x in List<i32>) doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var List<i32> nums = List<i32>()
+    for (f64 x in nums) {
+        print("{x}\n")
+    }
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter for (f64 x in List<i32>)"
+    exit 1
+fi
+echo "PASS: sema rejette un mauvais type de variable dans for-in"
+
 echo "=== Tous les tests sont passés ==="
