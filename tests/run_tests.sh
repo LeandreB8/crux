@@ -1148,4 +1148,53 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette fs.read() sans catch"
 
+# 55. Phase 4.1 : Système de modules `import` (multi-fichiers + import en diamant sans doublon)
+mod_dir=$(mktemp -d)
+cat > "$mod_dir/common.crx" << 'EOF'
+type Vec2 {
+    +var i32 x = 0
+    +var i32 y = 0
+    Vec2(i32 x, i32 y) {
+        self.x = x
+        self.y = y
+    }
+}
+EOF
+cat > "$mod_dir/math_utils.crx" << 'EOF'
+import "common.crx"
+
+op i32 vec_sum(Vec2 v) {
+    return v.x + v.y
+}
+EOF
+cat > "$mod_dir/app.crx" << 'EOF'
+import common
+import "math_utils.crx"
+
+op i32 main(List<String> args) {
+    var Vec2 v = Vec2(19, 23)
+    var i32 s = vec_sum(v)
+    print("sum={s}\n")
+    return 0
+}
+EOF
+run_mod=$(./crux run "$mod_dir/app.crx")
+rm -rf "$mod_dir"
+if [[ "$run_mod" != "sum=42" ]]; then
+    echo "FAIL: sortie inattendue pour import multi-fichiers : '$run_mod'"
+    exit 1
+fi
+echo "PASS: crux run import multi-fichiers (diamant, déduplication) -> '$run_mod'"
+
+# 56. Phase 4.1 : import d'un module introuvable doit échouer proprement
+cat > "$tmp_file" << 'EOF'
+import "module_qui_nexiste_pas.crx"
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: crux aurait dû rejeter un import inexistant"
+    exit 1
+fi
+echo "PASS: crux rejette un import introuvable"
+
 echo "=== Tous les tests sont passés ==="

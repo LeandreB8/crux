@@ -35,7 +35,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] I/O de base (`fs.read`, `fs.write`, `fs.exists`, `input()`)
 
 ## Phase 4 — v0.4 : Multi-fichiers & FFI C
-- [ ] Système de modules (`import`) sans `#include`
+- [x] Système de modules (`import`) sans `#include`
 - [ ] Interopérabilité C (`extern "C" { ... }`)
 - [ ] Exemple complet utilisant une lib C externe (ex: SDL ou SQLite)
 

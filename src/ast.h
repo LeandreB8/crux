@@ -346,7 +346,17 @@ typedef struct {
     int col;
 } ExtendDecl;
 
+// Déclaration d'import de module : `import "math.crx"` ou `import math`
 typedef struct {
+    Token path;
+    bool is_string; // true si `"math.crx"`, false si identifiant `math`
+    int line;
+    int col;
+} ImportDecl;
+
+typedef struct {
+    ImportDecl *imports;
+    size_t import_count;
     EnumDecl **enums;
     size_t enum_count;
     MixinDecl **mixins;

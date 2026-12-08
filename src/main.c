@@ -1,3 +1,5 @@
+#define _XOPEN_SOURCE 700
+
 #include "arena.h"
 #include "ast.h"
 #include "codegen.h"
@@ -5,6 +7,7 @@
 #include "parser.h"
 #include "sema.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,40 +97,208 @@ static int run_lex_command(const char *path) {
     return errors > 0 ? 1 : 0;
 }
 
-// Exécute la commande `crux parse <fichier.crx>` et affiche l'AST généré.
-static int run_parse_command(const char *path) {
-    char *source = read_file(path);
-    if (source == NULL) {
-        return 1;
+// =========================================================================
+// Chargeur multi-fichiers (`import "foo.crx"` / `import foo`) avec déduplication
+// =========================================================================
+
+typedef struct {
+    Arena *arena;
+    char **loaded_paths;
+    size_t loaded_count;
+    char **sources;
+    size_t source_count;
+    EnumDecl **enums;
+    size_t enum_count;
+    MixinDecl **mixins;
+    size_t mixin_count;
+    TypeDecl **types;
+    size_t type_count;
+    ExtendDecl **extends;
+    size_t extend_count;
+    OpDecl **ops;
+    size_t op_count;
+    bool had_error;
+} ModuleLoader;
+
+// Vérifie si un chemin canonique a déjà été chargé (évite doublons et cycles d'import).
+static bool loader_already_loaded(const ModuleLoader *ml, const char *canon_path) {
+    for (size_t i = 0; i < ml->loaded_count; i++) {
+        if (strcmp(ml->loaded_paths[i], canon_path) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Charge un fichier `.crx` et tous ses `import` récursivement.
+static void loader_load_file(ModuleLoader *ml, const char *path) {
+    char *canon = realpath(path, NULL);
+    if (canon == NULL) {
+        fprintf(stderr, "Erreur: module introuvable '%s'.\n", path);
+        ml->had_error = true;
+        return;
+    }
+    if (loader_already_loaded(ml, canon)) {
+        free(canon);
+        return;
     }
 
+    ml->loaded_paths = (char **)realloc(ml->loaded_paths, (ml->loaded_count + 1) * sizeof(char *));
+    ml->loaded_paths[ml->loaded_count++] = canon;
+
+    char *source = read_file(canon);
+    if (source == NULL) {
+        ml->had_error = true;
+        return;
+    }
+    ml->sources = (char **)realloc(ml->sources, (ml->source_count + 1) * sizeof(char *));
+    ml->sources[ml->source_count++] = source;
+
+    bool parse_err = false;
+    Program *mod = parser_parse_source(path, source, ml->arena, &parse_err);
+    if (parse_err) {
+        ml->had_error = true;
+        return;
+    }
+
+    // Extraire le dossier du fichier courant pour résoudre les imports relatifs
+    const char *last_slash = strrchr(canon, '/');
+    size_t dir_len = (last_slash != NULL) ? (size_t)(last_slash - canon) : 0;
+
+    for (size_t i = 0; i < mod->import_count; i++) {
+        ImportDecl imp = mod->imports[i];
+        char rel[512];
+        if (imp.is_string && imp.path.length >= 2) {
+            snprintf(rel, sizeof(rel), "%.*s", (int)(imp.path.length - 2), imp.path.start + 1);
+        } else {
+            snprintf(rel, sizeof(rel), "%.*s.crx", (int)imp.path.length, imp.path.start);
+        }
+        char full[1024];
+        if (rel[0] == '/' || dir_len == 0) {
+            snprintf(full, sizeof(full), "%s", rel);
+        } else {
+            snprintf(full, sizeof(full), "%.*s/%s", (int)dir_len, canon, rel);
+        }
+        loader_load_file(ml, full);
+    }
+
+    // Fusionne toutes les déclarations du module dans le programme unifié
+    if (mod->enum_count > 0) {
+        ml->enums = (EnumDecl **)realloc(ml->enums, (ml->enum_count + mod->enum_count) * sizeof(EnumDecl *));
+        memcpy(ml->enums + ml->enum_count, mod->enums, mod->enum_count * sizeof(EnumDecl *));
+        ml->enum_count += mod->enum_count;
+    }
+    if (mod->mixin_count > 0) {
+        ml->mixins = (MixinDecl **)realloc(ml->mixins, (ml->mixin_count + mod->mixin_count) * sizeof(MixinDecl *));
+        memcpy(ml->mixins + ml->mixin_count, mod->mixins, mod->mixin_count * sizeof(MixinDecl *));
+        ml->mixin_count += mod->mixin_count;
+    }
+    if (mod->type_count > 0) {
+        ml->types = (TypeDecl **)realloc(ml->types, (ml->type_count + mod->type_count) * sizeof(TypeDecl *));
+        memcpy(ml->types + ml->type_count, mod->types, mod->type_count * sizeof(TypeDecl *));
+        ml->type_count += mod->type_count;
+    }
+    if (mod->extend_count > 0) {
+        ml->extends = (ExtendDecl **)realloc(ml->extends, (ml->extend_count + mod->extend_count) * sizeof(ExtendDecl *));
+        memcpy(ml->extends + ml->extend_count, mod->extends, mod->extend_count * sizeof(ExtendDecl *));
+        ml->extend_count += mod->extend_count;
+    }
+    if (mod->op_count > 0) {
+        ml->ops = (OpDecl **)realloc(ml->ops, (ml->op_count + mod->op_count) * sizeof(OpDecl *));
+        memcpy(ml->ops + ml->op_count, mod->ops, mod->op_count * sizeof(OpDecl *));
+        ml->op_count += mod->op_count;
+    }
+}
+
+// Charge un fichier Crux et tous ses imports dans un Program unifié.
+static Program *load_program_with_imports(const char *path, Arena *arena,
+                                          char ***out_sources, size_t *out_src_count,
+                                          bool *had_error) {
+    ModuleLoader ml;
+    memset(&ml, 0, sizeof(ModuleLoader));
+    ml.arena = arena;
+
+    loader_load_file(&ml, path);
+
+    Program *prog = (Program *)arena_alloc(arena, sizeof(Program));
+    prog->enum_count = ml.enum_count;
+    if (ml.enum_count > 0) {
+        prog->enums = (EnumDecl **)arena_alloc(arena, ml.enum_count * sizeof(EnumDecl *));
+        memcpy(prog->enums, ml.enums, ml.enum_count * sizeof(EnumDecl *));
+    }
+    prog->mixin_count = ml.mixin_count;
+    if (ml.mixin_count > 0) {
+        prog->mixins = (MixinDecl **)arena_alloc(arena, ml.mixin_count * sizeof(MixinDecl *));
+        memcpy(prog->mixins, ml.mixins, ml.mixin_count * sizeof(MixinDecl *));
+    }
+    prog->type_count = ml.type_count;
+    if (ml.type_count > 0) {
+        prog->types = (TypeDecl **)arena_alloc(arena, ml.type_count * sizeof(TypeDecl *));
+        memcpy(prog->types, ml.types, ml.type_count * sizeof(TypeDecl *));
+    }
+    prog->extend_count = ml.extend_count;
+    if (ml.extend_count > 0) {
+        prog->extends = (ExtendDecl **)arena_alloc(arena, ml.extend_count * sizeof(ExtendDecl *));
+        memcpy(prog->extends, ml.extends, ml.extend_count * sizeof(ExtendDecl *));
+    }
+    prog->op_count = ml.op_count;
+    if (ml.op_count > 0) {
+        prog->ops = (OpDecl **)arena_alloc(arena, ml.op_count * sizeof(OpDecl *));
+        memcpy(prog->ops, ml.ops, ml.op_count * sizeof(OpDecl *));
+    }
+
+    for (size_t i = 0; i < ml.loaded_count; i++) {
+        free(ml.loaded_paths[i]);
+    }
+    free(ml.loaded_paths);
+    free(ml.enums);
+    free(ml.mixins);
+    free(ml.types);
+    free(ml.extends);
+    free(ml.ops);
+
+    *out_sources = ml.sources;
+    *out_src_count = ml.source_count;
+    *had_error = ml.had_error;
+    return prog;
+}
+
+// Libère tous les buffers sources alloués par `load_program_with_imports`.
+static void free_loaded_sources(char **sources, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        free(sources[i]);
+    }
+    free(sources);
+}
+
+// Exécute la commande `crux parse <fichier.crx>` et affiche l'AST généré.
+static int run_parse_command(const char *path) {
     Arena arena;
     arena_init(&arena, 0);
 
+    char **sources = NULL;
+    size_t src_count = 0;
     bool had_error = false;
-    Program *program = parser_parse_source(path, source, &arena, &had_error);
+    Program *program = load_program_with_imports(path, &arena, &sources, &src_count, &had_error);
 
     if (!had_error) {
         ast_print_program(program);
     }
 
     arena_free(&arena);
-    free(source);
+    free_loaded_sources(sources, src_count);
     return had_error ? 1 : 0;
 }
 
 // Exécute la commande `crux check <fichier.crx>` (Lexer + Parser + Type Checker).
 static int run_check_command(const char *path) {
-    char *source = read_file(path);
-    if (source == NULL) {
-        return 1;
-    }
-
     Arena arena;
     arena_init(&arena, 0);
 
+    char **sources = NULL;
+    size_t src_count = 0;
     bool had_error = false;
-    Program *program = parser_parse_source(path, source, &arena, &had_error);
+    Program *program = load_program_with_imports(path, &arena, &sources, &src_count, &had_error);
 
     bool ok = false;
     if (!had_error) {
@@ -139,22 +310,19 @@ static int run_check_command(const char *path) {
     }
 
     arena_free(&arena);
-    free(source);
+    free_loaded_sources(sources, src_count);
     return ok ? 0 : 1;
 }
 
 // Exécute la commande `crux emit-c <fichier.crx>` et imprime le C11 généré sur stdout.
 static int run_emit_c_command(const char *path) {
-    char *source = read_file(path);
-    if (source == NULL) {
-        return 1;
-    }
-
     Arena arena;
     arena_init(&arena, 0);
 
+    char **sources = NULL;
+    size_t src_count = 0;
     bool had_error = false;
-    Program *program = parser_parse_source(path, source, &arena, &had_error);
+    Program *program = load_program_with_imports(path, &arena, &sources, &src_count, &had_error);
 
     bool ok = false;
     if (!had_error && sema_check_program(path, program, &arena)) {
@@ -162,7 +330,7 @@ static int run_emit_c_command(const char *path) {
     }
 
     arena_free(&arena);
-    free(source);
+    free_loaded_sources(sources, src_count);
     return ok ? 0 : 1;
 }
 
@@ -176,23 +344,20 @@ static void make_output_binary_path(const char *crx_path, char *out_buf, size_t 
     }
 }
 
-// Pipeline complet : Lexer -> Parser -> Sema -> Codegen C -> gcc.
+// Pipeline complet : Lexer -> Parser (+ imports) -> Sema -> Codegen C -> gcc.
 // Si `run_after` vaut true, exécute le binaire puis supprime le binaire temporaire.
 static int run_build_or_run_command(const char *path, bool run_after) {
-    char *source = read_file(path);
-    if (source == NULL) {
-        return 1;
-    }
-
     Arena arena;
     arena_init(&arena, 0);
 
+    char **sources = NULL;
+    size_t src_count = 0;
     bool had_error = false;
-    Program *program = parser_parse_source(path, source, &arena, &had_error);
+    Program *program = load_program_with_imports(path, &arena, &sources, &src_count, &had_error);
 
     if (had_error || !sema_check_program(path, program, &arena)) {
         arena_free(&arena);
-        free(source);
+        free_loaded_sources(sources, src_count);
         return 1;
     }
 
@@ -210,7 +375,7 @@ static int run_build_or_run_command(const char *path, bool run_after) {
     if (c_file == NULL) {
         fprintf(stderr, "Erreur: impossible de créer le fichier C temporaire '%s'.\n", c_path);
         arena_free(&arena);
-        free(source);
+        free_loaded_sources(sources, src_count);
         return 1;
     }
 
@@ -224,7 +389,7 @@ static int run_build_or_run_command(const char *path, bool run_after) {
     remove(c_path);
 
     arena_free(&arena);
-    free(source);
+    free_loaded_sources(sources, src_count);
 
     if (gcc_status != 0) {
         fprintf(stderr, "Erreur: la compilation C par gcc a échoué.\n");

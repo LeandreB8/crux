@@ -1425,6 +1425,10 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
     p.arena = arena;
     p.had_error = *had_error;
 
+    ImportDecl *imports = NULL;
+    size_t import_count = 0;
+    size_t import_cap = 0;
+
     EnumDecl **enums = NULL;
     size_t enum_count = 0;
     size_t enum_cap = 0;
@@ -1447,7 +1451,31 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
 
     skip_newlines(&p);
     while (!check(&p, TOKEN_EOF)) {
-        if (check(&p, TOKEN_ENUM)) {
+        if (check(&p, TOKEN_IMPORT)) {
+            Token kw = advance(&p);
+            Token target = peek(&p);
+            bool is_str = false;
+            if (target.kind == TOKEN_STRING_LIT) {
+                is_str = true;
+                advance(&p);
+            } else if (target.kind == TOKEN_IDENT) {
+                is_str = false;
+                advance(&p);
+            } else {
+                parser_error(&p, target, "Nom de module ou chemin \"fichier.crx\" attendu après 'import'");
+                advance(&p);
+            }
+            expect_stmt_end(&p);
+            if (import_count == import_cap) {
+                import_cap = (import_cap == 0) ? 4 : import_cap * 2;
+                imports = (ImportDecl *)realloc(imports, import_cap * sizeof(ImportDecl));
+            }
+            imports[import_count].path = target;
+            imports[import_count].is_string = is_str;
+            imports[import_count].line = kw.line;
+            imports[import_count].col = kw.col;
+            import_count++;
+        } else if (check(&p, TOKEN_ENUM)) {
             EnumDecl *decl = parse_enum_decl(&p);
             if (enum_count == enum_cap) {
                 enum_cap = (enum_cap == 0) ? 4 : enum_cap * 2;
@@ -1483,13 +1511,19 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             }
             ops[op_count++] = decl;
         } else {
-            parser_error(&p, peek(&p), "Déclaration 'op', 'type', 'mixin', 'extend' ou 'enum' attendue au niveau global");
+            parser_error(&p, peek(&p), "Déclaration 'import', 'op', 'type', 'mixin', 'extend' ou 'enum' attendue au niveau global");
             advance(&p);
         }
         skip_newlines(&p);
     }
 
     Program *program = (Program *)arena_alloc(arena, sizeof(Program));
+    program->import_count = import_count;
+    if (import_count > 0) {
+        program->imports = (ImportDecl *)arena_alloc(arena, import_count * sizeof(ImportDecl));
+        memcpy(program->imports, imports, import_count * sizeof(ImportDecl));
+    }
+    free(imports);
     program->enum_count = enum_count;
     if (enum_count > 0) {
         program->enums = (EnumDecl **)arena_alloc(arena, enum_count * sizeof(EnumDecl *));

@@ -385,12 +385,18 @@ static void print_extend_decl(const ExtendDecl *ext, int indent) {
 // Affiche l'AST complet d'un programme Crux.
 void ast_print_program(const Program *program) {
     if (program->enum_count > 0 || program->mixin_count > 0 ||
-        program->type_count > 0 || program->extend_count > 0) {
-        printf("Program (%zu enums, %zu mixins, %zu types, %zu extends, %zu ops)\n",
-               program->enum_count, program->mixin_count, program->type_count,
-               program->extend_count, program->op_count);
+        program->type_count > 0 || program->extend_count > 0 || program->import_count > 0) {
+        printf("Program (%zu imports, %zu enums, %zu mixins, %zu types, %zu extends, %zu ops)\n",
+               program->import_count, program->enum_count, program->mixin_count,
+               program->type_count, program->extend_count, program->op_count);
     } else {
         printf("Program (%zu ops)\n", program->op_count);
+    }
+    for (size_t i = 0; i < program->import_count; i++) {
+        print_indent(1);
+        printf("Import ");
+        print_token(program->imports[i].path);
+        printf("\n");
     }
     for (size_t i = 0; i < program->enum_count; i++) {
         print_enum_decl(program->enums[i], 1);
