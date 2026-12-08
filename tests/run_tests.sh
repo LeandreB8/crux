@@ -288,4 +288,106 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette un appel !i32 sans catch"
 
+# 19. Phase 2.4 : enum + switch (exhaustif, default, entiers, ?Enum, !Enum) end-to-end
+cat > "$tmp_file" << 'EOF'
+op String describe(State s) {
+    switch (s) {
+        case State.Idle { return "idle" }
+        case State.Running { return "run" }
+        case State.Dead { return "dead" }
+    }
+    return "?"
+}
+
+op !State parse_code(i32 code) {
+    switch (code) {
+        case 0 { return State.Idle }
+        case 1 { return State.Running }
+        default { return error("code inconnu") }
+    }
+    return State.Dead
+}
+
+enum State {
+    Idle,
+    Running,
+    Dead,
+}
+
+op i32 main(List<String> args) {
+    var ?State maybe = none
+    var State s1 = maybe else State.Idle
+    var State s2 = parse_code(1) catch err {
+        print("KO {err}\n")
+        return 1
+    }
+    var bool same = s1 == s2
+    var String d1 = describe(s1)
+    var String d2 = describe(s2)
+    print("{d1}-{d2}-{same}\n")
+    return 0
+}
+EOF
+run_enum=$(./crux run "$tmp_file")
+if [[ "$run_enum" != "idle-run-false" ]]; then
+    echo "FAIL: sortie inattendue pour enum+switch : '$run_enum'"
+    exit 1
+fi
+echo "PASS: crux run enum + switch (exhaustif, int, ?Enum, !Enum) -> '$run_enum'"
+
+# 20. Phase 2.4 : switch non exhaustif sur un enum sans default doit être rejeté
+cat > "$tmp_file" << 'EOF'
+enum State { Idle, Running, Dead }
+op i32 main(List<String> args) {
+    var State s = State.Idle
+    switch (s) {
+        case State.Idle { print("ok\n") }
+        case State.Running { print("ok\n") }
+    }
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un switch non exhaustif sur enum"
+    exit 1
+fi
+echo "PASS: sema rejette un switch non exhaustif sur enum"
+
+# 21. Phase 2.4 : deux enums distincts sont incompatibles
+cat > "$tmp_file" << 'EOF'
+enum A { X }
+enum B { X }
+op i32 main(List<String> args) {
+    var A a = A.X
+    var B b = B.X
+    if (a == b) {
+        print("KO\n")
+    }
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter A == B entre deux enums distincts"
+    exit 1
+fi
+echo "PASS: sema rejette la comparaison entre deux enums distincts"
+
+# 22. Phase 2.4 : case en double dans un switch doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 n = 1
+    switch (n) {
+        case 1 { print("a\n") }
+        case 1 { print("b\n") }
+        default { print("c\n") }
+    }
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un case en double"
+    exit 1
+fi
+echo "PASS: sema rejette un case en double dans switch"
+
 echo "=== Tous les tests sont passés ==="

@@ -127,6 +127,12 @@ static void print_expr(const Expr *expr, int indent) {
             printf(")\n");
             print_expr(expr->as.catch_expr.fallible_expr, indent + 1);
             break;
+        case EXPR_MEMBER:
+            printf("Member(.");
+            print_token(expr->as.member.member);
+            printf(")\n");
+            print_expr(expr->as.member.object, indent + 1);
+            break;
     }
 }
 
@@ -174,6 +180,24 @@ static void print_stmt(const Stmt *stmt, int indent) {
                 print_indent(indent + 1);
                 printf("Else:\n");
                 print_stmt(stmt->as.if_stmt.else_branch, indent + 2);
+            }
+            break;
+
+        case STMT_SWITCH:
+            printf("Switch (%zu cases)\n", stmt->as.switch_stmt.case_count);
+            print_indent(indent + 1);
+            printf("Subject:\n");
+            print_expr(stmt->as.switch_stmt.subject, indent + 2);
+            for (size_t i = 0; i < stmt->as.switch_stmt.case_count; i++) {
+                print_indent(indent + 1);
+                printf("Case:\n");
+                print_expr(stmt->as.switch_stmt.cases[i].value, indent + 2);
+                print_stmt(stmt->as.switch_stmt.cases[i].body, indent + 2);
+            }
+            if (stmt->as.switch_stmt.default_body != NULL) {
+                print_indent(indent + 1);
+                printf("Default:\n");
+                print_stmt(stmt->as.switch_stmt.default_body, indent + 2);
             }
             break;
 
@@ -225,6 +249,21 @@ static void print_stmt(const Stmt *stmt, int indent) {
     }
 }
 
+// Affiche une déclaration d'`enum` et ses variantes.
+static void print_enum_decl(const EnumDecl *en, int indent) {
+    print_indent(indent);
+    printf("EnumDecl ");
+    print_token(en->name);
+    printf(" { ");
+    for (size_t i = 0; i < en->variant_count; i++) {
+        if (i > 0) {
+            printf(", ");
+        }
+        print_token(en->variants[i]);
+    }
+    printf(" }\n");
+}
+
 // Affiche la signature et le corps d'une déclaration `op`.
 static void print_op_decl(const OpDecl *op, int indent) {
     print_indent(indent);
@@ -247,7 +286,14 @@ static void print_op_decl(const OpDecl *op, int indent) {
 
 // Affiche l'AST complet d'un programme Crux.
 void ast_print_program(const Program *program) {
-    printf("Program (%zu ops)\n", program->op_count);
+    if (program->enum_count > 0) {
+        printf("Program (%zu enums, %zu ops)\n", program->enum_count, program->op_count);
+    } else {
+        printf("Program (%zu ops)\n", program->op_count);
+    }
+    for (size_t i = 0; i < program->enum_count; i++) {
+        print_enum_decl(program->enums[i], 1);
+    }
     for (size_t i = 0; i < program->op_count; i++) {
         print_op_decl(program->ops[i], 1);
     }

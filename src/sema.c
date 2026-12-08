@@ -37,6 +37,9 @@ typedef struct {
 typedef struct {
     const char *filename;
     Arena *arena;
+    EnumDecl **enums;
+    size_t enum_count;
+    size_t enum_capacity;
     OpSymbol *ops;
     size_t op_count;
     size_t op_capacity;
@@ -55,6 +58,8 @@ static SemaType *make_simple_type(Arena *arena, SemaTypeKind kind) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = kind;
     t->inner = NULL;
+    t->name = NULL;
+    t->name_len = 0;
     return t;
 }
 
@@ -63,6 +68,18 @@ static SemaType *make_wrapped_type(Arena *arena, SemaTypeKind kind, SemaType *in
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = kind;
     t->inner = inner;
+    t->name = NULL;
+    t->name_len = 0;
+    return t;
+}
+
+// Alloue un SemaType représentant une énumération nommée (ex: State).
+static SemaType *make_enum_type(Arena *arena, const char *name, size_t len) {
+    SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
+    t->kind = STYPE_ENUM;
+    t->inner = NULL;
+    t->name = name;
+    t->name_len = len;
     return t;
 }
 
@@ -112,6 +129,9 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
             snprintf(buf, buf_size, "!%s", inner_buf);
             break;
         }
+        case STYPE_ENUM:
+            snprintf(buf, buf_size, "%.*s", (int)type->name_len, type->name);
+            break;
     }
 }
 
@@ -146,6 +166,9 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
     }
     if (a->kind == STYPE_POINTER || a->kind == STYPE_OPTIONAL || a->kind == STYPE_FALLIBLE) {
         return types_equal(a->inner, b->inner);
+    }
+    if (a->kind == STYPE_ENUM) {
+        return a->name_len == b->name_len && memcmp(a->name, b->name, a->name_len) == 0;
     }
     return true;
 }
@@ -280,6 +303,26 @@ static OpSymbol *find_op(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
+// Cherche une énumération `enum` déclarée au niveau du fichier.
+static EnumDecl *find_enum(Sema *s, const char *name, size_t len) {
+    for (size_t i = 0; i < s->enum_count; i++) {
+        if (slice_eq(s->enums[i]->name.start, s->enums[i]->name.length, name, len)) {
+            return s->enums[i];
+        }
+    }
+    return NULL;
+}
+
+// Cherche l'index d'une variante dans un `enum` (-1 si introuvable).
+static int find_enum_variant(const EnumDecl *en, const char *name, size_t len) {
+    for (size_t i = 0; i < en->variant_count; i++) {
+        if (slice_eq(en->variants[i].start, en->variants[i].length, name, len)) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 // =========================================================================
 // Résolution d'un TypeExpr syntaxique en SemaType récursif
 // =========================================================================
@@ -334,6 +377,10 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
         }
         if (slice_eq_cstr(name.start, name.length, "String")) {
             return make_simple_type(s->arena, STYPE_STRING);
+        }
+        EnumDecl *en = find_enum(s, name.start, name.length);
+        if (en != NULL) {
+            return make_enum_type(s->arena, en->name.start, en->name.length);
         }
         char buf[256];
         snprintf(buf, sizeof(buf), "type inconnu '%.*s'", (int)name.length, name.start);
@@ -736,6 +783,31 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             result = fallible->inner;
             break;
         }
+
+        case EXPR_MEMBER: {
+            Expr *obj = expr->as.member.object;
+            Token mem = expr->as.member.member;
+            if (obj != NULL && obj->kind == EXPR_IDENT) {
+                Token obj_tok = obj->as.literal.token;
+                EnumDecl *en = find_enum(s, obj_tok.start, obj_tok.length);
+                if (en != NULL) {
+                    if (find_enum_variant(en, mem.start, mem.length) < 0) {
+                        char buf[256];
+                        snprintf(buf, sizeof(buf),
+                                 "variante '%.*s' inconnue dans l'énumération '%.*s'",
+                                 (int)mem.length, mem.start,
+                                 (int)en->name.length, en->name.start);
+                        sema_error(s, mem.line, mem.col, buf);
+                        break;
+                    }
+                    result = make_enum_type(s->arena, en->name.start, en->name.length);
+                    break;
+                }
+            }
+            sema_error(s, expr->line, expr->col,
+                       "accès membre '.' uniquement supporté sur les énumérations pour le moment");
+            break;
+        }
     }
 
     expr->resolved_type = result;
@@ -811,6 +883,179 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
     }
 }
 
+// Évalue une constante entière ou caractère pour un `case` de `switch`.
+// Renvoie true si l'expression est une constante valide et écrit sa valeur dans `out_val`.
+static bool eval_switch_const_int(const Expr *expr, long long *out_val) {
+    if (expr == NULL) {
+        return false;
+    }
+    if (expr->kind == EXPR_INT) {
+        char tmp[64];
+        size_t len = expr->as.literal.token.length;
+        if (len >= sizeof(tmp)) {
+            return false;
+        }
+        memcpy(tmp, expr->as.literal.token.start, len);
+        tmp[len] = '\0';
+        *out_val = strtoll(tmp, NULL, 10);
+        return true;
+    }
+    if (expr->kind == EXPR_UNARY && expr->as.unary.op == TOKEN_MINUS &&
+        expr->as.unary.operand != NULL && expr->as.unary.operand->kind == EXPR_INT) {
+        long long v = 0;
+        if (eval_switch_const_int(expr->as.unary.operand, &v)) {
+            *out_val = -v;
+            return true;
+        }
+    }
+    if (expr->kind == EXPR_CHAR) {
+        Token tok = expr->as.literal.token;
+        // Format attendu : 'a' ou '\n', '\t', '\\', '\''
+        if (tok.length == 3) {
+            *out_val = (unsigned char)tok.start[1];
+            return true;
+        }
+        if (tok.length == 4 && tok.start[1] == '\\') {
+            switch (tok.start[2]) {
+                case 'n':  *out_val = '\n'; return true;
+                case 't':  *out_val = '\t'; return true;
+                case 'r':  *out_val = '\r'; return true;
+                case '0':  *out_val = '\0'; return true;
+                case '\\': *out_val = '\\'; return true;
+                case '\'': *out_val = '\''; return true;
+                default:   *out_val = (unsigned char)tok.start[2]; return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Vérifie une instruction `switch` (types, constantes, doublons et exhaustivité sur enum).
+static void check_switch_stmt(Sema *s, Stmt *stmt) {
+    SemaType *subj = check_expr(s, stmt->as.switch_stmt.subject);
+    if (is_error_type(subj)) {
+        return;
+    }
+
+    bool is_enum = (subj->kind == STYPE_ENUM);
+    bool is_scalar = is_concrete_int(subj) || subj->kind == STYPE_INT_UNTYPED || subj->kind == STYPE_CHAR;
+    if (!is_enum && !is_scalar) {
+        char s_buf[64], buf[256];
+        sema_type_format(subj, s_buf, sizeof(s_buf));
+        snprintf(buf, sizeof(buf),
+                 "'switch' supporte uniquement les enums, entiers ou char (trouvé '%s')", s_buf);
+        sema_error(s, stmt->as.switch_stmt.subject->line, stmt->as.switch_stmt.subject->col, buf);
+        return;
+    }
+
+    size_t case_count = stmt->as.switch_stmt.case_count;
+
+    if (is_enum) {
+        EnumDecl *en = find_enum(s, subj->name, subj->name_len);
+        bool *covered = (en != NULL && en->variant_count > 0)
+                            ? (bool *)calloc(en->variant_count, sizeof(bool))
+                            : NULL;
+
+        for (size_t i = 0; i < case_count; i++) {
+            SwitchCase *c = &stmt->as.switch_stmt.cases[i];
+            SemaType *val_type = check_expr(s, c->value);
+
+            if (!is_error_type(val_type)) {
+                if (!types_equal(subj, val_type)) {
+                    char exp_s[64], got_s[64], buf[256];
+                    sema_type_format(subj, exp_s, sizeof(exp_s));
+                    sema_type_format(val_type, got_s, sizeof(got_s));
+                    snprintf(buf, sizeof(buf),
+                             "case incompatible : variante de '%s' attendue, mais '%s' trouvé",
+                             exp_s, got_s);
+                    sema_error(s, c->line, c->col, buf);
+                } else if (c->value->kind != EXPR_MEMBER) {
+                    sema_error(s, c->line, c->col,
+                               "la valeur d'un 'case' sur un enum doit être une constante 'Enum.Variante'");
+                } else if (en != NULL && covered != NULL) {
+                    Token mem = c->value->as.member.member;
+                    int idx = find_enum_variant(en, mem.start, mem.length);
+                    if (idx >= 0) {
+                        if (covered[idx]) {
+                            char buf[256];
+                            snprintf(buf, sizeof(buf),
+                                     "case en double pour '%.*s.%.*s'",
+                                     (int)en->name.length, en->name.start,
+                                     (int)mem.length, mem.start);
+                            sema_error(s, c->line, c->col, buf);
+                        } else {
+                            covered[idx] = true;
+                        }
+                    }
+                }
+            }
+            check_stmt(s, c->body);
+        }
+
+        if (stmt->as.switch_stmt.default_body != NULL) {
+            check_stmt(s, stmt->as.switch_stmt.default_body);
+        } else if (en != NULL && covered != NULL) {
+            // Vérification d'exhaustivité : toutes les variantes doivent être couvertes !
+            for (size_t v = 0; v < en->variant_count; v++) {
+                if (!covered[v]) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf),
+                             "switch non exhaustif sur '%.*s' : variante '%.*s' manquante (ajoutez un 'case' ou 'default')",
+                             (int)en->name.length, en->name.start,
+                             (int)en->variants[v].length, en->variants[v].start);
+                    sema_error(s, stmt->line, stmt->col, buf);
+                }
+            }
+        }
+        free(covered);
+    } else {
+        long long *seen = (case_count > 0) ? (long long *)malloc(case_count * sizeof(long long)) : NULL;
+        size_t seen_count = 0;
+
+        for (size_t i = 0; i < case_count; i++) {
+            SwitchCase *c = &stmt->as.switch_stmt.cases[i];
+            SemaType *val_type = check_expr(s, c->value);
+
+            if (!is_error_type(val_type)) {
+                if (!types_compatible(subj, val_type)) {
+                    char exp_s[64], got_s[64], buf[256];
+                    sema_type_format(subj, exp_s, sizeof(exp_s));
+                    sema_type_format(val_type, got_s, sizeof(got_s));
+                    snprintf(buf, sizeof(buf),
+                             "case incompatible : type '%s' attendu, mais '%s' trouvé",
+                             exp_s, got_s);
+                    sema_error(s, c->line, c->col, buf);
+                } else {
+                    long long val = 0;
+                    if (!eval_switch_const_int(c->value, &val)) {
+                        sema_error(s, c->line, c->col,
+                                   "la valeur d'un 'case' doit être une constante littérale");
+                    } else {
+                        bool dup = false;
+                        for (size_t j = 0; j < seen_count; j++) {
+                            if (seen[j] == val) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (dup) {
+                            sema_error(s, c->line, c->col, "valeur de 'case' en double dans ce 'switch'");
+                        } else {
+                            seen[seen_count++] = val;
+                        }
+                    }
+                }
+            }
+            check_stmt(s, c->body);
+        }
+
+        if (stmt->as.switch_stmt.default_body != NULL) {
+            check_stmt(s, stmt->as.switch_stmt.default_body);
+        }
+        free(seen);
+    }
+}
+
 // Vérifie une instruction quelconque.
 static void check_stmt(Sema *s, Stmt *stmt) {
     if (stmt == NULL) {
@@ -868,6 +1113,10 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             }
             break;
         }
+
+        case STMT_SWITCH:
+            check_switch_stmt(s, stmt);
+            break;
 
         case STMT_FOR_RANGE: {
             SemaType *var_type = resolve_type(s, stmt->as.for_range.var_type);
@@ -975,6 +1224,40 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
     s.filename = filename;
     s.arena = arena;
 
+    // Passe 0 : enregistrer toutes les énumérations `enum` et vérifier leurs variantes
+    for (size_t i = 0; i < program->enum_count; i++) {
+        EnumDecl *en = program->enums[i];
+        if (slice_eq_cstr(en->name.start, en->name.length, "String") ||
+            find_enum(&s, en->name.start, en->name.length) != NULL) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "énumération '%.*s' déjà définie",
+                     (int)en->name.length, en->name.start);
+            sema_error(&s, en->line, en->col, buf);
+            continue;
+        }
+
+        // Vérifier l'absence de variantes en double dans l'enum
+        for (size_t a = 0; a < en->variant_count; a++) {
+            for (size_t b = a + 1; b < en->variant_count; b++) {
+                if (slice_eq(en->variants[a].start, en->variants[a].length,
+                             en->variants[b].start, en->variants[b].length)) {
+                    char buf[256];
+                    snprintf(buf, sizeof(buf),
+                             "variante '%.*s' définie en double dans l'énumération '%.*s'",
+                             (int)en->variants[b].length, en->variants[b].start,
+                             (int)en->name.length, en->name.start);
+                    sema_error(&s, en->variants[b].line, en->variants[b].col, buf);
+                }
+            }
+        }
+
+        if (s.enum_count == s.enum_capacity) {
+            s.enum_capacity = (s.enum_capacity == 0) ? 4 : s.enum_capacity * 2;
+            s.enums = (EnumDecl **)realloc(s.enums, s.enum_capacity * sizeof(EnumDecl *));
+        }
+        s.enums[s.enum_count++] = en;
+    }
+
     // Passe 1 : enregistrer toutes les signatures `op`
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
@@ -1026,6 +1309,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         free(s.ops[i].param_types);
     }
     free(s.ops);
+    free(s.enums);
 
     return !s.had_error;
 }

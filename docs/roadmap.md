@@ -23,7 +23,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Pointeurs explicites (`*T`, `&x`)
 - [x] Null-safety (`?T`, `?*T`, `none`, opérateur `else`)
 - [x] Gestion d'erreurs (`!T`, `catch`)
-- [ ] `enum` et `switch`
+- [x] `enum` et `switch`
 
 ## Phase 3 — v0.3 : POO propre & Batteries incluses
 - [ ] `type` : attributs, visibilité (`+`/`-`), constructeur, méthodes, `self.` obligatoire, convention `to_s()`

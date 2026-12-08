@@ -266,43 +266,57 @@ static Expr *parse_primary(Parser *p) {
     return NULL;
 }
 
-// Analyse les appels de fonction postfixés : callee(arg1, arg2, ...).
+// Analyse les opérateurs postfixés : appels `f(...)` et accès membre `a.b`.
 static Expr *parse_call(Parser *p) {
     Expr *expr = parse_primary(p);
 
-    while (match(p, TOKEN_LPAREN)) {
-        Token lparen = peek_at(p, 0);
-        Expr **args = NULL;
-        size_t count = 0;
-        size_t cap = 0;
+    for (;;) {
+        if (match(p, TOKEN_LPAREN)) {
+            Token lparen = peek_at(p, 0);
+            Expr **args = NULL;
+            size_t count = 0;
+            size_t cap = 0;
 
-        if (!check(p, TOKEN_RPAREN)) {
-            for (;;) {
-                if (count == cap) {
-                    cap = (cap == 0) ? 4 : cap * 2;
-                    args = (Expr **)realloc(args, cap * sizeof(Expr *));
-                }
-                args[count++] = parse_expr(p);
-                if (!match(p, TOKEN_COMMA)) {
-                    break;
+            if (!check(p, TOKEN_RPAREN)) {
+                for (;;) {
+                    if (count == cap) {
+                        cap = (cap == 0) ? 4 : cap * 2;
+                        args = (Expr **)realloc(args, cap * sizeof(Expr *));
+                    }
+                    args[count++] = parse_expr(p);
+                    if (!match(p, TOKEN_COMMA)) {
+                        break;
+                    }
                 }
             }
-        }
-        expect(p, TOKEN_RPAREN, "')' attendu après les arguments de l'appel");
+            expect(p, TOKEN_RPAREN, "')' attendu après les arguments de l'appel");
 
-        Expr *call = new_expr(p, EXPR_CALL, lparen);
-        if (expr != NULL) {
-            call->line = expr->line;
-            call->col = expr->col;
+            Expr *call = new_expr(p, EXPR_CALL, lparen);
+            if (expr != NULL) {
+                call->line = expr->line;
+                call->col = expr->col;
+            }
+            call->as.call.callee = expr;
+            call->as.call.arg_count = count;
+            if (count > 0) {
+                call->as.call.args = (Expr **)arena_alloc(p->arena, count * sizeof(Expr *));
+                memcpy(call->as.call.args, args, count * sizeof(Expr *));
+            }
+            free(args);
+            expr = call;
+        } else if (match(p, TOKEN_DOT)) {
+            Token member = expect(p, TOKEN_IDENT, "Nom de membre ou variante attendu après '.'");
+            Expr *access = new_expr(p, EXPR_MEMBER, member);
+            if (expr != NULL) {
+                access->line = expr->line;
+                access->col = expr->col;
+            }
+            access->as.member.object = expr;
+            access->as.member.member = member;
+            expr = access;
+        } else {
+            break;
         }
-        call->as.call.callee = expr;
-        call->as.call.arg_count = count;
-        if (count > 0) {
-            call->as.call.args = (Expr **)arena_alloc(p->arena, count * sizeof(Expr *));
-            memcpy(call->as.call.args, args, count * sizeof(Expr *));
-        }
-        free(args);
-        expr = call;
     }
 
     return expr;
@@ -626,6 +640,66 @@ static Stmt *parse_block(Parser *p) {
     return block;
 }
 
+// Analyse une instruction `switch (expr) { case val { ... } default { ... } }`.
+static Stmt *parse_switch_stmt(Parser *p) {
+    Token kw = expect(p, TOKEN_SWITCH, "'switch' attendu");
+    expect(p, TOKEN_LPAREN, "'(' attendu après 'switch'");
+    Expr *subject = parse_expr(p);
+    expect(p, TOKEN_RPAREN, "')' attendu après l'expression du 'switch'");
+
+    skip_newlines(p);
+    expect(p, TOKEN_LBRACE, "'{' attendu pour ouvrir le corps du 'switch'");
+    skip_newlines(p);
+
+    SwitchCase *cases = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+    Stmt *default_body = NULL;
+
+    while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        if (check(p, TOKEN_CASE)) {
+            Token case_kw = advance(p);
+            Expr *val = parse_expr(p);
+            skip_newlines(p);
+            Stmt *body = parse_block(p);
+
+            if (count == cap) {
+                cap = (cap == 0) ? 4 : cap * 2;
+                cases = (SwitchCase *)realloc(cases, cap * sizeof(SwitchCase));
+            }
+            cases[count].value = val;
+            cases[count].body = body;
+            cases[count].line = case_kw.line;
+            cases[count].col = case_kw.col;
+            count++;
+        } else if (check(p, TOKEN_DEFAULT)) {
+            Token def_kw = advance(p);
+            if (default_body != NULL) {
+                parser_error(p, def_kw, "Un 'switch' ne peut contenir qu'une seule branche 'default'");
+            }
+            skip_newlines(p);
+            default_body = parse_block(p);
+        } else {
+            parser_error(p, peek(p), "'case' ou 'default' attendu dans un 'switch'");
+            advance(p);
+        }
+        skip_newlines(p);
+    }
+
+    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le 'switch'");
+
+    Stmt *stmt = new_stmt(p, STMT_SWITCH, kw);
+    stmt->as.switch_stmt.subject = subject;
+    stmt->as.switch_stmt.case_count = count;
+    if (count > 0) {
+        stmt->as.switch_stmt.cases = (SwitchCase *)arena_alloc(p->arena, count * sizeof(SwitchCase));
+        memcpy(stmt->as.switch_stmt.cases, cases, count * sizeof(SwitchCase));
+    }
+    free(cases);
+    stmt->as.switch_stmt.default_body = default_body;
+    return stmt;
+}
+
 // Analyse une instruction quelconque à l'intérieur d'un bloc.
 static Stmt *parse_stmt(Parser *p) {
     Token tok = peek(p);
@@ -635,6 +709,9 @@ static Stmt *parse_stmt(Parser *p) {
     }
     if (tok.kind == TOKEN_IF) {
         return parse_if_stmt(p);
+    }
+    if (tok.kind == TOKEN_SWITCH) {
+        return parse_switch_stmt(p);
     }
     if (tok.kind == TOKEN_FOR) {
         return parse_for_stmt(p);
@@ -678,8 +755,55 @@ static Stmt *parse_stmt(Parser *p) {
 }
 
 // =========================================================================
-// Parsing des Déclarations au niveau fichier (`op`)
+// Parsing des Déclarations au niveau fichier (`enum`, `op`)
 // =========================================================================
+
+// Analyse une déclaration d'énumération : `enum State { Idle, Running, Dead }`.
+static EnumDecl *parse_enum_decl(Parser *p) {
+    Token kw = expect(p, TOKEN_ENUM, "'enum' attendu");
+    Token name = expect(p, TOKEN_IDENT, "Nom d'énumération attendu");
+    skip_newlines(p);
+    expect(p, TOKEN_LBRACE, "'{' attendu après le nom de l'énumération");
+    skip_newlines(p);
+
+    Token *variants = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+
+    while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
+        Token var_tok = expect(p, TOKEN_IDENT, "Nom de variante d'énumération attendu");
+        if (count == cap) {
+            cap = (cap == 0) ? 4 : cap * 2;
+            variants = (Token *)realloc(variants, cap * sizeof(Token));
+        }
+        variants[count++] = var_tok;
+
+        skip_newlines(p);
+        if (match(p, TOKEN_COMMA)) {
+            skip_newlines(p);
+        } else {
+            break;
+        }
+    }
+
+    if (count == 0) {
+        parser_error(p, kw, "Une énumération doit contenir au moins une variante");
+    }
+
+    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer l'énumération");
+
+    EnumDecl *decl = (EnumDecl *)arena_alloc(p->arena, sizeof(EnumDecl));
+    decl->name = name;
+    decl->variant_count = count;
+    if (count > 0) {
+        decl->variants = (Token *)arena_alloc(p->arena, count * sizeof(Token));
+        memcpy(decl->variants, variants, count * sizeof(Token));
+    }
+    free(variants);
+    decl->line = kw.line;
+    decl->col = kw.col;
+    return decl;
+}
 
 // Analyse une déclaration de fonction : `op TypeRetour nom(Type p1, ...) { ... }`.
 static OpDecl *parse_op_decl(Parser *p) {
@@ -778,13 +902,24 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
     p.arena = arena;
     p.had_error = *had_error;
 
+    EnumDecl **enums = NULL;
+    size_t enum_count = 0;
+    size_t enum_cap = 0;
+
     OpDecl **ops = NULL;
     size_t op_count = 0;
     size_t op_cap = 0;
 
     skip_newlines(&p);
     while (!check(&p, TOKEN_EOF)) {
-        if (check(&p, TOKEN_OP)) {
+        if (check(&p, TOKEN_ENUM)) {
+            EnumDecl *decl = parse_enum_decl(&p);
+            if (enum_count == enum_cap) {
+                enum_cap = (enum_cap == 0) ? 4 : enum_cap * 2;
+                enums = (EnumDecl **)realloc(enums, enum_cap * sizeof(EnumDecl *));
+            }
+            enums[enum_count++] = decl;
+        } else if (check(&p, TOKEN_OP)) {
             OpDecl *decl = parse_op_decl(&p);
             if (op_count == op_cap) {
                 op_cap = (op_cap == 0) ? 8 : op_cap * 2;
@@ -792,13 +927,20 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             }
             ops[op_count++] = decl;
         } else {
-            parser_error(&p, peek(&p), "Déclaration 'op' attendue au niveau global (v0.1)");
+            parser_error(&p, peek(&p), "Déclaration 'op' ou 'enum' attendue au niveau global");
             advance(&p);
         }
         skip_newlines(&p);
     }
 
     Program *program = (Program *)arena_alloc(arena, sizeof(Program));
+    program->enum_count = enum_count;
+    if (enum_count > 0) {
+        program->enums = (EnumDecl **)arena_alloc(arena, enum_count * sizeof(EnumDecl *));
+        memcpy(program->enums, enums, enum_count * sizeof(EnumDecl *));
+    }
+    free(enums);
+
     program->op_count = op_count;
     if (op_count > 0) {
         program->ops = (OpDecl **)arena_alloc(arena, op_count * sizeof(OpDecl *));

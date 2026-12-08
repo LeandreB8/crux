@@ -35,13 +35,16 @@ typedef enum {
     STYPE_ERROR_VAL,    // Valeur d'erreur (`error("...")` ou variable `err` d'un catch)
     STYPE_POINTER,      // *T (inner pointe vers T)
     STYPE_OPTIONAL,     // ?T (inner pointe vers T)
-    STYPE_FALLIBLE      // !T (inner pointe vers T)
+    STYPE_FALLIBLE,     // !T (inner pointe vers T)
+    STYPE_ENUM          // Type énumération nommé (ex: State)
 } SemaTypeKind;
 
 // Type résolu récursif (ex: *i32 -> { STYPE_POINTER, inner: STYPE_I32 }).
 struct SemaType {
     SemaTypeKind kind;
     SemaType *inner;
+    const char *name;   // Nom du type pour STYPE_ENUM (pointe dans le source)
+    size_t name_len;
 };
 
 // =========================================================================
@@ -88,7 +91,8 @@ typedef enum {
     EXPR_CALL,      // add(x, y), print("salut\n")
     EXPR_CAST,      // f64(x), i32(y)
     EXPR_OR_ELSE,   // maybe else 42 (déballage sûr d'un ?T)
-    EXPR_CATCH      // divide(a, b) catch err { ... } (gestion d'erreur !T)
+    EXPR_CATCH,     // divide(a, b) catch err { ... } (gestion d'erreur !T)
+    EXPR_MEMBER     // State.Idle, p.name (accès membre / variante d'enum)
 } ExprKind;
 
 struct Expr {
@@ -118,6 +122,10 @@ struct Expr {
             Token err_name;
             Stmt *handler;
         } catch_expr;
+        struct {
+            Expr *object;
+            Token member;
+        } member;
     } as;
 };
 
@@ -130,6 +138,7 @@ typedef enum {
     STMT_VAR_DECL,  // var i32 x = 10  /  const f64 PI = 3.14
     STMT_ASSIGN,    // x = 5, x += 1
     STMT_IF,        // if (cond) { ... } else { ... }
+    STMT_SWITCH,    // switch (expr) { case v { ... } default { ... } }
     STMT_FOR_RANGE, // for (i32 i in 0..10) { ... }
     STMT_FOR_COND,  // for (cond) { ... }
     STMT_FOR_INF,   // for () { ... }
@@ -138,6 +147,14 @@ typedef enum {
     STMT_CONTINUE,  // continue
     STMT_EXPR       // print("ok\n"), foo(1, 2)
 } StmtKind;
+
+// Une branche `case valeur { ... }` dans une instruction `switch`.
+typedef struct {
+    Expr *value;
+    Stmt *body;
+    int line;
+    int col;
+} SwitchCase;
 
 struct Stmt {
     StmtKind kind;
@@ -169,6 +186,13 @@ struct Stmt {
         } if_stmt;
 
         struct {
+            Expr *subject;
+            SwitchCase *cases;
+            size_t case_count;
+            Stmt *default_body; // NULL s'il n'y a pas de default
+        } switch_stmt;
+
+        struct {
             TypeExpr *var_type;
             Token var_name;
             Expr *start;
@@ -196,8 +220,16 @@ struct Stmt {
 };
 
 // =========================================================================
-// Déclarations au niveau fichier (`op`) et Programme complet
+// Déclarations au niveau fichier (`enum`, `op`) et Programme complet
 // =========================================================================
+
+typedef struct {
+    Token name;
+    Token *variants;
+    size_t variant_count;
+    int line;
+    int col;
+} EnumDecl;
 
 typedef struct {
     TypeExpr *type;
@@ -215,6 +247,8 @@ typedef struct {
 } OpDecl;
 
 typedef struct {
+    EnumDecl **enums;
+    size_t enum_count;
     OpDecl **ops;
     size_t op_count;
 } Program;
