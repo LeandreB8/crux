@@ -26,6 +26,7 @@ typedef struct {
     const TypeExpr *current_return_type;
     FILE *out;
     int indent;
+    int tmp_counter; // Compteur pour les variables temporaires `_crx_res_N`
     CgScope *scope;
 } Codegen;
 
@@ -120,6 +121,9 @@ static SemaTypeKind type_expr_kind(const TypeExpr *type) {
     if (type->kind == TYPE_OPTIONAL) {
         return STYPE_OPTIONAL;
     }
+    if (type->kind == TYPE_FALLIBLE) {
+        return STYPE_FALLIBLE;
+    }
     if (type->kind != TYPE_SIMPLE) {
         return STYPE_ERROR;
     }
@@ -146,9 +150,10 @@ static SemaTypeKind type_expr_kind(const TypeExpr *type) {
     }
 }
 
-// Renvoie le suffixe utilisé pour nommer les types/helpers CrxOpt_<suffix>.
+// Renvoie le suffixe utilisé pour nommer les types/helpers CrxOpt_<suffix> et CrxRes_<suffix>.
 static const char *opt_suffix(SemaTypeKind kind) {
     switch (kind) {
+        case STYPE_VOID:   return "void";
         case STYPE_BOOL:   return "bool";
         case STYPE_CHAR:   return "char";
         case STYPE_I8:     return "i8";
@@ -224,6 +229,11 @@ static void emit_c_type(Codegen *cg, const TypeExpr *type) {
         } else {
             fprintf(cg->out, "CrxOpt_%s", opt_suffix(type_expr_kind(inner)));
         }
+        return;
+    }
+    if (type->kind == TYPE_FALLIBLE) {
+        const TypeExpr *inner = type->as.modifier.inner;
+        fprintf(cg->out, "CrxRes_%s", opt_suffix(type_expr_kind(inner)));
         return;
     }
 
@@ -309,6 +319,15 @@ static void emit_optional_helpers(FILE *out) {
         fputs("}\n", out);
     }
     fputs("\n", out);
+
+    fputs("// Helpers gestion d'erreurs sans exceptions (!T et catch)\n", out);
+    fputs("typedef const char *CrxError;\n", out);
+    fputs("typedef struct { bool ok; CrxError err; } CrxRes_void;\n", out);
+    for (size_t i = 0; i < n; i++) {
+        fprintf(out, "typedef struct { bool ok; %s value; CrxError err; } CrxRes_%s;\n",
+                OPT_TYPES[i].c_type, OPT_TYPES[i].suffix);
+    }
+    fputs("\n", out);
 }
 
 // =========================================================================
@@ -354,6 +373,7 @@ static void emit_print_var(Codegen *cg, const char *name, size_t len, SemaTypeKi
             fprintf(cg->out, "putchar(%.*s);\n", (int)len, name);
             break;
         case STYPE_STRING:
+        case STYPE_ERROR_VAL:
             fprintf(cg->out, "fputs(%.*s, stdout);\n", (int)len, name);
             break;
         case STYPE_POINTER:
@@ -451,6 +471,23 @@ static void emit_expr_for_type(Codegen *cg, const Expr *expr, const TypeExpr *ex
         }
     }
 
+    if (expected != NULL && expected->kind == TYPE_FALLIBLE) {
+        const TypeExpr *inner = expected->as.modifier.inner;
+        const char *suf = opt_suffix(type_expr_kind(inner));
+        if (expr->resolved_type != NULL && expr->resolved_type->kind == STYPE_ERROR_VAL) {
+            fprintf(cg->out, "((CrxRes_%s){ .ok = false, .err = (", suf);
+            emit_expr(cg, expr);
+            fputs(") })", cg->out);
+            return;
+        }
+        if (expr->resolved_type != NULL && expr->resolved_type->kind != STYPE_FALLIBLE) {
+            fprintf(cg->out, "((CrxRes_%s){ .ok = true, .value = (", suf);
+            emit_expr(cg, expr);
+            fputs("), .err = NULL })", cg->out);
+            return;
+        }
+    }
+
     emit_expr(cg, expr);
 }
 
@@ -519,6 +556,15 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             break;
 
         case EXPR_CALL: {
+            // `error("msg")` renvoie directement la chaîne CrxError
+            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT &&
+                slice_eq_cstr(expr->as.call.callee->as.literal.token.start,
+                              expr->as.call.callee->as.literal.token.length, "error") &&
+                expr->as.call.arg_count == 1) {
+                emit_expr(cg, expr->as.call.args[0]);
+                break;
+            }
+
             const OpDecl *callee_op = NULL;
             if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT) {
                 Token name = expr->as.call.callee->as.literal.token;
@@ -567,10 +613,55 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             }
             break;
         }
+
+        case EXPR_CATCH:
+            // Géré au niveau des instructions (STMT_VAR_DECL, STMT_ASSIGN, STMT_EXPR)
+            break;
     }
 }
 
 static void emit_stmt(Codegen *cg, const Stmt *stmt);
+
+// Émet le préambule C d'un `expr catch err { ... }` et renvoie l'identifiant temporaire `_crx_res_<id>`.
+static int emit_catch_preamble(Codegen *cg, const Expr *catch_expr) {
+    int id = cg->tmp_counter++;
+    const SemaType *fallible = catch_expr->as.catch_expr.fallible_expr->resolved_type;
+    const char *suf = (fallible != NULL && fallible->inner != NULL)
+                          ? opt_suffix(fallible->inner->kind)
+                          : "i32";
+
+    emit_indent(cg);
+    fprintf(cg->out, "CrxRes_%s _crx_res_%d = ", suf, id);
+    emit_expr(cg, catch_expr->as.catch_expr.fallible_expr);
+    fputs(";\n", cg->out);
+
+    emit_indent(cg);
+    fprintf(cg->out, "if (!_crx_res_%d.ok) {\n", id);
+    cg->indent++;
+    cg_push_scope(cg);
+
+    Token err_tok = catch_expr->as.catch_expr.err_name;
+    cg_add_var(cg, err_tok, STYPE_ERROR_VAL);
+    emit_indent(cg);
+    fputs("CrxError ", cg->out);
+    emit_token(cg, err_tok);
+    fprintf(cg->out, " = _crx_res_%d.err;\n", id);
+    emit_indent(cg);
+    fputs("(void)", cg->out);
+    emit_token(cg, err_tok);
+    fputs(";\n", cg->out);
+
+    const Stmt *handler = catch_expr->as.catch_expr.handler;
+    for (size_t i = 0; i < handler->as.block.count; i++) {
+        emit_stmt(cg, handler->as.block.stmts[i]);
+    }
+
+    cg_pop_scope(cg);
+    cg->indent--;
+    emit_indent(cg);
+    fputs("}\n", cg->out);
+    return id;
+}
 
 // Émet un bloc `{ ... }` en gérant l'indentation et la portée locale.
 static void emit_block(Codegen *cg, const Stmt *block, bool create_scope) {
@@ -603,6 +694,11 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             break;
 
         case STMT_VAR_DECL: {
+            int catch_id = -1;
+            if (stmt->as.var_decl.init != NULL && stmt->as.var_decl.init->kind == EXPR_CATCH) {
+                catch_id = emit_catch_preamble(cg, stmt->as.var_decl.init);
+            }
+
             cg_add_var(cg, stmt->as.var_decl.name, type_expr_kind(stmt->as.var_decl.type));
 
             emit_indent(cg);
@@ -612,7 +708,9 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             emit_c_type(cg, stmt->as.var_decl.type);
             fputs(" ", cg->out);
             emit_token(cg, stmt->as.var_decl.name);
-            if (stmt->as.var_decl.init != NULL) {
+            if (catch_id >= 0) {
+                fprintf(cg->out, " = _crx_res_%d.value", catch_id);
+            } else if (stmt->as.var_decl.init != NULL) {
                 fputs(" = ", cg->out);
                 emit_expr_for_type(cg, stmt->as.var_decl.init, stmt->as.var_decl.type);
             } else if (stmt->as.var_decl.type->kind == TYPE_OPTIONAL) {
@@ -628,13 +726,22 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             break;
         }
 
-        case STMT_ASSIGN:
+        case STMT_ASSIGN: {
+            int catch_id = -1;
+            if (stmt->as.assign.value != NULL && stmt->as.assign.value->kind == EXPR_CATCH) {
+                catch_id = emit_catch_preamble(cg, stmt->as.assign.value);
+            }
             emit_indent(cg);
             emit_expr(cg, stmt->as.assign.target);
             fprintf(cg->out, " %s ", c_op_str(stmt->as.assign.op));
-            emit_expr_for_sema_type(cg, stmt->as.assign.value, stmt->as.assign.target->resolved_type);
+            if (catch_id >= 0) {
+                fprintf(cg->out, "_crx_res_%d.value", catch_id);
+            } else {
+                emit_expr_for_sema_type(cg, stmt->as.assign.value, stmt->as.assign.target->resolved_type);
+            }
             fputs(";\n", cg->out);
             break;
+        }
 
         case STMT_IF:
             emit_indent(cg);
@@ -697,6 +804,9 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             if (stmt->as.return_stmt.value != NULL) {
                 fputs(" ", cg->out);
                 emit_expr_for_type(cg, stmt->as.return_stmt.value, cg->current_return_type);
+            } else if (cg->current_return_type != NULL &&
+                       cg->current_return_type->kind == TYPE_FALLIBLE) {
+                fputs(" ((CrxRes_void){ .ok = true, .err = NULL })", cg->out);
             }
             fputs(";\n", cg->out);
             break;
@@ -713,10 +823,12 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
 
         case STMT_EXPR: {
             const Expr *e = stmt->as.expr_stmt.expr;
-            if (e != NULL && e->kind == EXPR_CALL &&
-                e->as.call.callee != NULL && e->as.call.callee->kind == EXPR_IDENT &&
-                slice_eq_cstr(e->as.call.callee->as.literal.token.start,
-                              e->as.call.callee->as.literal.token.length, "print")) {
+            if (e != NULL && e->kind == EXPR_CATCH) {
+                emit_catch_preamble(cg, e);
+            } else if (e != NULL && e->kind == EXPR_CALL &&
+                       e->as.call.callee != NULL && e->as.call.callee->kind == EXPR_IDENT &&
+                       slice_eq_cstr(e->as.call.callee->as.literal.token.start,
+                                     e->as.call.callee->as.literal.token.length, "print")) {
                 emit_print_call(cg, e);
             } else {
                 emit_indent(cg);
@@ -770,6 +882,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     cg.current_return_type = NULL;
     cg.out = out;
     cg.indent = 0;
+    cg.tmp_counter = 0;
     cg.scope = NULL;
 
     fputs("// Code C11 généré automatiquement par le compilateur Crux\n", out);

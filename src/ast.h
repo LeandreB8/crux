@@ -32,6 +32,7 @@ typedef enum {
     STYPE_INT_UNTYPED,  // Littéral entier (ex: 42), s'adapte à tout type entier
     STYPE_FLOAT_UNTYPED,// Littéral flottant (ex: 3.14), s'adapte à f32 ou f64
     STYPE_NONE,         // Littéral `none`, compatible uniquement avec ?T
+    STYPE_ERROR_VAL,    // Valeur d'erreur (`error("...")` ou variable `err` d'un catch)
     STYPE_POINTER,      // *T (inner pointe vers T)
     STYPE_OPTIONAL,     // ?T (inner pointe vers T)
     STYPE_FALLIBLE      // !T (inner pointe vers T)
@@ -86,7 +87,8 @@ typedef enum {
     EXPR_BINARY,    // a + b, x == 42, a && b
     EXPR_CALL,      // add(x, y), print("salut\n")
     EXPR_CAST,      // f64(x), i32(y)
-    EXPR_OR_ELSE    // maybe else 42 (déballage sûr d'un ?T)
+    EXPR_OR_ELSE,   // maybe else 42 (déballage sûr d'un ?T)
+    EXPR_CATCH      // divide(a, b) catch err { ... } (gestion d'erreur !T)
 } ExprKind;
 
 struct Expr {
@@ -111,6 +113,11 @@ struct Expr {
             Expr *optional_expr;
             Expr *fallback_expr;
         } or_else;
+        struct {
+            Expr *fallible_expr;
+            Token err_name;
+            Stmt *handler;
+        } catch_expr;
     } as;
 };
 

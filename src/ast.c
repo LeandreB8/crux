@@ -121,6 +121,12 @@ static void print_expr(const Expr *expr, int indent) {
             print_expr(expr->as.or_else.optional_expr, indent + 1);
             print_expr(expr->as.or_else.fallback_expr, indent + 1);
             break;
+        case EXPR_CATCH:
+            printf("Catch(");
+            print_token(expr->as.catch_expr.err_name);
+            printf(")\n");
+            print_expr(expr->as.catch_expr.fallible_expr, indent + 1);
+            break;
     }
 }
 

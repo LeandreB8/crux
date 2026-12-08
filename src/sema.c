@@ -93,6 +93,7 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
         case STYPE_INT_UNTYPED:   snprintf(buf, buf_size, "entier"); break;
         case STYPE_FLOAT_UNTYPED: snprintf(buf, buf_size, "flottant"); break;
         case STYPE_NONE:          snprintf(buf, buf_size, "none"); break;
+        case STYPE_ERROR_VAL:     snprintf(buf, buf_size, "Error"); break;
         case STYPE_POINTER: {
             char inner_buf[128];
             sema_type_format(type->inner, inner_buf, sizeof(inner_buf));
@@ -168,6 +169,13 @@ static bool types_compatible(const SemaType *expected, const SemaType *actual) {
     // Un optionnel `?T` accepte `none` ainsi que toute valeur compatible avec `T`.
     if (expected->kind == STYPE_OPTIONAL) {
         if (actual->kind == STYPE_NONE) {
+            return true;
+        }
+        return types_compatible(expected->inner, actual);
+    }
+    // Un résultat faillible `!T` accepte une erreur (`Error`) ou une valeur de type `T`.
+    if (expected->kind == STYPE_FALLIBLE) {
+        if (actual->kind == STYPE_ERROR_VAL) {
             return true;
         }
         return types_compatible(expected->inner, actual);
@@ -300,6 +308,11 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
         return make_wrapped_type(s->arena, STYPE_OPTIONAL, inner);
     }
 
+    if (type->kind == TYPE_FALLIBLE) {
+        SemaType *inner = resolve_type(s, type->as.modifier.inner);
+        return make_wrapped_type(s->arena, STYPE_FALLIBLE, inner);
+    }
+
     if (type->kind == TYPE_SIMPLE) {
         Token name = type->as.simple.name;
         switch (name.kind) {
@@ -347,6 +360,7 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
 // =========================================================================
 
 static SemaType *check_expr(Sema *s, Expr *expr);
+static void check_block(Sema *s, Stmt *block, bool create_scope);
 
 // Vérifie les interpolations `{nom_var}` dans une chaîne passée à `print(...)`.
 static void check_print_interpolation(Sema *s, Token str_tok) {
@@ -412,6 +426,20 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             check_print_interpolation(s, arg->as.literal.token);
         }
         return make_simple_type(s->arena, STYPE_VOID);
+    }
+
+    // Fonction native `error("message")` : crée une valeur d'erreur pour un retour `!T`
+    if (slice_eq_cstr(name.start, name.length, "error")) {
+        if (expr->as.call.arg_count != 1) {
+            sema_error(s, expr->line, expr->col, "error() attend exactement 1 message String");
+            return make_simple_type(s->arena, STYPE_ERROR_VAL);
+        }
+        Expr *arg = expr->as.call.args[0];
+        SemaType *arg_type = check_expr(s, arg);
+        if (!is_error_type(arg_type) && arg_type->kind != STYPE_STRING) {
+            sema_error(s, arg->line, arg->col, "error() attend une chaîne String");
+        }
+        return make_simple_type(s->arena, STYPE_ERROR_VAL);
     }
 
     // Fonction `op` définie dans le fichier
@@ -686,6 +714,28 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             result = opt_type->inner;
             break;
         }
+
+        case EXPR_CATCH: {
+            SemaType *fallible = check_expr(s, expr->as.catch_expr.fallible_expr);
+            if (is_error_type(fallible)) {
+                break;
+            }
+            if (fallible->kind != STYPE_FALLIBLE) {
+                char f_s[64], buf[256];
+                sema_type_format(fallible, f_s, sizeof(f_s));
+                snprintf(buf, sizeof(buf),
+                         "'catch' exige un appel faillible '!T' à gauche (trouvé '%s')", f_s);
+                sema_error(s, expr->line, expr->col, buf);
+                break;
+            }
+            push_scope(s);
+            declare_var(s, expr->as.catch_expr.err_name,
+                        make_simple_type(s->arena, STYPE_ERROR_VAL), true);
+            check_block(s, expr->as.catch_expr.handler, false);
+            pop_scope(s);
+            result = fallible->inner;
+            break;
+        }
     }
 
     expr->resolved_type = result;
@@ -777,6 +827,9 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             if (decl_type->kind == STYPE_VOID) {
                 sema_error(s, stmt->line, stmt->col,
                            "une variable ne peut pas être de type 'void'");
+            } else if (decl_type->kind == STYPE_FALLIBLE) {
+                sema_error(s, stmt->line, stmt->col,
+                           "le type faillible '!T' est uniquement autorisé en retour de fonction 'op'");
             }
             if (stmt->as.var_decl.init != NULL) {
                 SemaType *init_type = check_expr(s, stmt->as.var_decl.init);
@@ -857,9 +910,14 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             break;
 
         case STMT_RETURN: {
+            bool allows_empty_return =
+                is_error_type(s->current_return_type) ||
+                s->current_return_type->kind == STYPE_VOID ||
+                (s->current_return_type->kind == STYPE_FALLIBLE &&
+                 s->current_return_type->inner != NULL &&
+                 s->current_return_type->inner->kind == STYPE_VOID);
             if (stmt->as.return_stmt.value == NULL) {
-                if (!is_error_type(s->current_return_type) &&
-                    s->current_return_type->kind != STYPE_VOID) {
+                if (!allows_empty_return) {
                     char r_s[128], buf[256];
                     sema_type_format(s->current_return_type, r_s, sizeof(r_s));
                     snprintf(buf, sizeof(buf),
@@ -895,9 +953,14 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             }
             break;
 
-        case STMT_EXPR:
-            check_expr(s, stmt->as.expr_stmt.expr);
+        case STMT_EXPR: {
+            SemaType *t = check_expr(s, stmt->as.expr_stmt.expr);
+            if (t != NULL && t->kind == STYPE_FALLIBLE) {
+                sema_error(s, stmt->line, stmt->col,
+                           "erreur potentielle '!T' ignorée : utilisez 'catch err { ... }'");
+            }
             break;
+        }
     }
 }
 

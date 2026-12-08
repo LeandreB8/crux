@@ -414,16 +414,28 @@ static Expr *parse_or(Parser *p) {
     return left;
 }
 
-// Analyse l'opérateur de déballage optionnel `maybe else fallback` (plus basse priorité).
+// Analyse l'opérateur de déballage optionnel `maybe else fallback` et `expr catch err { ... }`.
 static Expr *parse_or_else(Parser *p) {
     Expr *expr = parse_or(p);
-    while (check(p, TOKEN_ELSE)) {
-        Token kw = advance(p);
-        Expr *fallback = parse_or(p);
-        Expr *node = new_expr(p, EXPR_OR_ELSE, kw);
-        node->as.or_else.optional_expr = expr;
-        node->as.or_else.fallback_expr = fallback;
-        expr = node;
+    while (check(p, TOKEN_ELSE) || check(p, TOKEN_CATCH)) {
+        if (check(p, TOKEN_ELSE)) {
+            Token kw = advance(p);
+            Expr *fallback = parse_or(p);
+            Expr *node = new_expr(p, EXPR_OR_ELSE, kw);
+            node->as.or_else.optional_expr = expr;
+            node->as.or_else.fallback_expr = fallback;
+            expr = node;
+        } else {
+            Token kw = advance(p); // TOKEN_CATCH
+            Token err_name = expect(p, TOKEN_IDENT, "Nom de variable d'erreur attendu après 'catch'");
+            skip_newlines(p);
+            Stmt *handler = parse_block(p);
+            Expr *node = new_expr(p, EXPR_CATCH, kw);
+            node->as.catch_expr.fallible_expr = expr;
+            node->as.catch_expr.err_name = err_name;
+            node->as.catch_expr.handler = handler;
+            expr = node;
+        }
     }
     return expr;
 }

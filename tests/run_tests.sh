@@ -236,4 +236,56 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette *p sur ?*i32 sans else"
 
+# 17. Phase 2.3 : Gestion d'erreurs (!T, error(), catch, propagation) end-to-end
+cat > "$tmp_file" << 'EOF'
+op !i32 divide(i32 a, i32 b) {
+    if (b == 0) {
+        return error("division par zero")
+    }
+    return a / b
+}
+
+op !i32 double_div(i32 a, i32 b) {
+    var i32 q = divide(a, b) catch err {
+        return err
+    }
+    return q * 2
+}
+
+op i32 main(List<String> args) {
+    var i32 ok = double_div(20, 4) catch err {
+        print("KO: {err}\n")
+        return 1
+    }
+    var i32 bad = double_div(20, 0) catch err {
+        print("ok={ok} err={err}\n")
+        return 0
+    }
+    print("unreachable {bad}\n")
+    return 1
+}
+EOF
+run_err=$(./crux run "$tmp_file")
+if [[ "$run_err" != "ok=10 err=division par zero" ]]; then
+    echo "FAIL: sortie inattendue pour !T/catch : '$run_err'"
+    exit 1
+fi
+echo "PASS: crux run gestion d'erreurs (!i32, error(), catch, propagation) -> '$run_err'"
+
+# 18. Phase 2.3 : doit rejeter un appel !i32 sans catch
+cat > "$tmp_file" << 'EOF'
+op !i32 divide(i32 a, i32 b) {
+    return a / b
+}
+op i32 main(List<String> args) {
+    var i32 x = divide(10, 2)
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un appel !i32 sans catch"
+    exit 1
+fi
+echo "PASS: sema rejette un appel !i32 sans catch"
+
 echo "=== Tous les tests sont passés ==="

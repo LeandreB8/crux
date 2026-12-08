@@ -22,7 +22,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [ ] Runtime C : `CrxArena` (bloc `mem { ... }`) et `CrxString` (UTF-8 + interpolation `{expr}`)
 - [x] Pointeurs explicites (`*T`, `&x`)
 - [x] Null-safety (`?T`, `?*T`, `none`, opérateur `else`)
-- [ ] Gestion d'erreurs (`!T`, `catch`)
+- [x] Gestion d'erreurs (`!T`, `catch`)
 - [ ] `enum` et `switch`
 
 ## Phase 3 — v0.3 : POO propre & Batteries incluses
