@@ -1991,4 +1991,44 @@ if [[ "$net_out" != "9|ping-crux|pong:ping-crux" ]]; then
 fi
 echo "PASS: std/net (TcpListener + TcpStream loopback round-trip)"
 
+# 79. Phase 8.5c : std/thread (Thread.spawn + join + Mutex synchronization)
+cat > "$tmp_file" << 'EOF'
+import std/thread
+
+type Shared {
+    +static var i32 counter = 0
+    +static var Mutex lock = Mutex()
+}
+
+op void worker() {
+    for (i32 i in 0..5000) {
+        Shared.lock.lock()
+        Shared.counter += 1
+        Shared.lock.unlock()
+    }
+}
+
+op i32 main(List<String> args) {
+    var Thread t1 = Thread.spawn(worker) catch err { return 1 }
+    var Thread t2 = Thread.spawn(op void() {
+        for (i32 i in 0..5000) {
+            Shared.lock.lock()
+            Shared.counter += 1
+            Shared.lock.unlock()
+        }
+    }) catch err { return 1 }
+    t1.join()
+    t2.join()
+    Shared.lock.destroy()
+    print("counter={Shared.counter}\n")
+    return 0
+}
+EOF
+thr_out=$(./crux run "$tmp_file")
+if [[ "$thr_out" != "counter=10000" ]]; then
+    echo "FAIL: std/thread expected 'counter=10000', got '$thr_out'"
+    exit 1
+fi
+echo "PASS: std/thread (Thread.spawn, lambda thread, join, Mutex synchronization)"
+
 echo "=== Tous les tests sont passés ==="

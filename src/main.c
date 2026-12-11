@@ -16,7 +16,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define CRUX_VERSION "0.7.0"
+#define CRUX_VERSION "0.8.0"
 
 // Prints the CLI usage and available commands.
 static void print_usage(void) {
@@ -448,8 +448,8 @@ static int run_build_or_run_command(const char *path, bool run_after, bool relea
         }
         pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " \"%s\"", extra_argv[i]);
     }
-    if (pos > 0 && (size_t)pos < sizeof(cmd) - 5) {
-        pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " -lm");
+    if (pos > 0 && (size_t)pos < sizeof(cmd) - 14) {
+        pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " -lm -pthread");
     }
     int gcc_status = system(cmd);
     remove(c_path);

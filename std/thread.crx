@@ -1,0 +1,52 @@
+// Crux Standard Library: std/thread
+// POSIX threads (`Thread`) and mutual exclusion locks (`Mutex`).
+
+extern "C" {
+    op !u64 crx_thread_spawn(op void() fn)
+    op void crx_thread_join(u64 handle)
+    op u64 crx_mutex_new()
+    op void crx_mutex_lock(u64 handle)
+    op void crx_mutex_unlock(u64 handle)
+    op void crx_mutex_destroy(u64 handle)
+}
+
+type Thread {
+    -var u64 handle
+
+    Thread(u64 handle) {
+        self.handle = handle
+    }
+
+    +static op !Thread spawn(op void() fn) {
+        var u64 h = crx_thread_spawn(fn) catch err {
+            return err
+        }
+        return Thread(h)
+    }
+
+    +op void join() {
+        crx_thread_join(self.handle)
+        self.handle = 0
+    }
+}
+
+type Mutex {
+    -var u64 handle
+
+    Mutex() {
+        self.handle = crx_mutex_new()
+    }
+
+    +op void lock() {
+        crx_mutex_lock(self.handle)
+    }
+
+    +op void unlock() {
+        crx_mutex_unlock(self.handle)
+    }
+
+    +op void destroy() {
+        crx_mutex_destroy(self.handle)
+        self.handle = 0
+    }
+}

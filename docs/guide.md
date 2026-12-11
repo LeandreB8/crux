@@ -614,6 +614,11 @@ Import: `import std/net` — provides `TcpListener` and `TcpStream`:
 * `TcpListener.bind(String host, i32 port) -> !TcpListener`, `.local_port() -> i32`, `.accept() -> !TcpStream`, `.close()`
 * `TcpStream.connect(String host, i32 port) -> !TcpStream`, `.write(String data) -> !i64`, `.read(i64 max_bytes = 4096) -> !String`, `.close()`
 
+#### `std/thread`
+Import: `import std/thread` — provides `Thread` and `Mutex` (backed by POSIX `pthread`, each thread gets its own thread-local memory arena):
+* `Thread.spawn(op void() fn) -> !Thread`, `.join()`
+* `Mutex()`, `.lock()`, `.unlock()`, `.destroy()`
+
 ---
 
 ## 13. C Interoperability (`extern "C"`)

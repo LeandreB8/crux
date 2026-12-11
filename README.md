@@ -14,7 +14,7 @@
 * **Minimalist and consistent**: one clear way to do each thing — a keyword before every declaration (`var`, `const`, `op`, `type`, `mixin`, `enum`, `extend`), a single `for` loop, binary visibility (`+` public / `-` private by default), no mandatory `;`, and `//`-only comments.
 * **Safe by construction**: strict typing with zero implicit conversions (`f64(x)`), **null-safety** (`*T` guaranteed non-null, explicit `?T`), and **exception-free error handling** (`!T` + `catch`).
 * **Deterministic memory without a Garbage Collector**: stack allocation by default and **`mem { ... }` memory arenas** freed in O(1) with internal chunk pooling.
-* **Batteries included & direct C FFI**: native UTF-8 `String` with interpolation, built-in collections (`List`, `Dict`, `Set`, `Stack`, `Queue`), I/O (`fs`, `input`), standard library (`std/math`, `std/time`, `std/random`, `std/os`), and direct calls to any C library via `extern "C"`.
+* **Batteries included & direct C FFI**: native UTF-8 `String` with interpolation, built-in collections (`List`, `Dict`, `Set`, `Stack`, `Queue`), I/O (`fs`, `input`), standard library (`std/math`, `std/time`, `std/random`, `std/os`, `std/json`, `std/net`, `std/thread`), generics, lambdas (`op Ret(Params)`), and direct calls to any C library via `extern "C"`.
 
 ### Where Crux Excels
 * **C-level (`gcc -O3`) performance** with a **memory footprint (RSS) often lower** than C, C++, and Rust.
@@ -157,7 +157,7 @@ If `crux` is not in your `PATH`, set its path in VS Code settings:
 crux/
 ├── src/                # Crux compiler in C11 (lexer, parser, AST, sema, diag, codegen, fmt, lsp)
 ├── runtime/            # Minimal embedded C runtime (mem arenas, String, collections, I/O)
-├── std/                # Crux standard library (math, time, random, os)
+├── std/                # Crux standard library (math, time, random, os, json, net, thread)
 ├── docs/               # Complete guide, specification, architecture, benchmarks, roadmap
 ├── examples/           # Example Crux programs (.crx)
 ├── tests/              # End-to-end test suite (`make test`)

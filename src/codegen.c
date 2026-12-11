@@ -676,7 +676,7 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("};\n\n", out);
 
     fputs("static CrxArena _crx_global_arena = { NULL, NULL };\n", out);
-    fputs("static CrxArena *_crx_active_arena = &_crx_global_arena;\n", out);
+    fputs("static _Thread_local CrxArena *_crx_active_arena = &_crx_global_arena;\n", out);
     fputs("static CrxArenaChunk *_crx_chunk_pool = NULL;\n", out);
     fputs("static size_t _crx_chunk_pool_count = 0;\n\n", out);
 
@@ -1361,6 +1361,57 @@ static void emit_string_and_os_helpers(FILE *out) {
     fputs("}\n", out);
     fputs("void crx_net_close(int32_t fd) {\n", out);
     fputs("    if (fd >= 0) close(fd);\n", out);
+    fputs("}\n\n", out);
+
+    // POSIX threads & mutex helpers for `std/thread`
+    fputs("typedef struct { void (*fn)(void); } CrxThreadArg;\n", out);
+    fputs("static void *crx_thread_trampoline(void *raw) {\n", out);
+    fputs("    CrxThreadArg *a = (CrxThreadArg *)raw;\n", out);
+    fputs("    void (*fn)(void) = a->fn;\n", out);
+    fputs("    free(a);\n", out);
+    fputs("    CrxArena local_arena = {0};\n", out);
+    fputs("    CrxArena *prev = _crx_active_arena;\n", out);
+    fputs("    _crx_active_arena = &local_arena;\n", out);
+    fputs("    fn();\n", out);
+    fputs("    crx_arena_free(&local_arena);\n", out);
+    fputs("    _crx_active_arena = prev;\n", out);
+    fputs("    return NULL;\n", out);
+    fputs("}\n", out);
+    fputs("CrxRes_u64 crx_thread_spawn(void (*fn)(void)) {\n", out);
+    fputs("    CrxThreadArg *a = (CrxThreadArg *)malloc(sizeof(CrxThreadArg));\n", out);
+    fputs("    if (!a) return (CrxRes_u64){ .ok = false, .err = crx_str_lit(\"out of memory\", 13) };\n", out);
+    fputs("    a->fn = fn;\n", out);
+    fputs("    pthread_t *tid = (pthread_t *)malloc(sizeof(pthread_t));\n", out);
+    fputs("    if (!tid) { free(a); return (CrxRes_u64){ .ok = false, .err = crx_str_lit(\"out of memory\", 13) }; }\n", out);
+    fputs("    if (pthread_create(tid, NULL, crx_thread_trampoline, a) != 0) {\n", out);
+    fputs("        free(a); free(tid);\n", out);
+    fputs("        return (CrxRes_u64){ .ok = false, .err = crx_str_lit(\"pthread_create() failed\", 23) };\n", out);
+    fputs("    }\n", out);
+    fputs("    return (CrxRes_u64){ .ok = true, .value = (uint64_t)(uintptr_t)tid };\n", out);
+    fputs("}\n", out);
+    fputs("void crx_thread_join(uint64_t handle) {\n", out);
+    fputs("    if (handle == 0) return;\n", out);
+    fputs("    pthread_t *tid = (pthread_t *)(uintptr_t)handle;\n", out);
+    fputs("    pthread_join(*tid, NULL);\n", out);
+    fputs("    free(tid);\n", out);
+    fputs("}\n", out);
+    fputs("uint64_t crx_mutex_new(void) {\n", out);
+    fputs("    pthread_mutex_t *m = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));\n", out);
+    fputs("    if (!m) return 0;\n", out);
+    fputs("    pthread_mutex_init(m, NULL);\n", out);
+    fputs("    return (uint64_t)(uintptr_t)m;\n", out);
+    fputs("}\n", out);
+    fputs("void crx_mutex_lock(uint64_t handle) {\n", out);
+    fputs("    if (handle != 0) pthread_mutex_lock((pthread_mutex_t *)(uintptr_t)handle);\n", out);
+    fputs("}\n", out);
+    fputs("void crx_mutex_unlock(uint64_t handle) {\n", out);
+    fputs("    if (handle != 0) pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)handle);\n", out);
+    fputs("}\n", out);
+    fputs("void crx_mutex_destroy(uint64_t handle) {\n", out);
+    fputs("    if (handle == 0) return;\n", out);
+    fputs("    pthread_mutex_t *m = (pthread_mutex_t *)(uintptr_t)handle;\n", out);
+    fputs("    pthread_mutex_destroy(m);\n", out);
+    fputs("    free(m);\n", out);
     fputs("}\n\n", out);
 }
 
@@ -3856,6 +3907,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     fputs("#include <arpa/inet.h>\n", out);
     fputs("#include <netdb.h>\n", out);
     fputs("#include <netinet/in.h>\n", out);
+    fputs("#include <pthread.h>\n", out);
     fputs("#include <sys/socket.h>\n", out);
     fputs("#include <sys/wait.h>\n", out);
     fputs("#include <time.h>\n", out);
