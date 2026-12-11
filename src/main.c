@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CRUX_VERSION "0.1.0-dev"
 
@@ -134,6 +135,41 @@ static bool loader_already_loaded(const ModuleLoader *ml, const char *canon_path
     return false;
 }
 
+// Résout le chemin d'un module de la bibliothèque standard (`std/<subpath>`).
+// Ordre de recherche : $CRUX_STD_PATH, puis <dossier_de_crux>/std, puis ./std.
+static bool resolve_std_module_path(const char *subpath, char *out, size_t out_cap) {
+    // 1. Variable d'environnement CRUX_STD_PATH
+    const char *env_std = getenv("CRUX_STD_PATH");
+    if (env_std != NULL && env_std[0] != '\0') {
+        snprintf(out, out_cap, "%s/%s", env_std, subpath);
+        if (access(out, R_OK) == 0) {
+            return true;
+        }
+    }
+
+    // 2. Dossier `std/` à côté de l'exécutable `crux`
+    char exe_path[PATH_MAX];
+    ssize_t exe_len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+    if (exe_len > 0) {
+        exe_path[exe_len] = '\0';
+        char *slash = strrchr(exe_path, '/');
+        if (slash != NULL) {
+            *slash = '\0';
+            snprintf(out, out_cap, "%s/std/%s", exe_path, subpath);
+            if (access(out, R_OK) == 0) {
+                return true;
+            }
+        }
+    }
+
+    // 3. Fallback dans le répertoire courant `./std/`
+    snprintf(out, out_cap, "std/%s", subpath);
+    if (access(out, R_OK) == 0) {
+        return true;
+    }
+    return false;
+}
+
 // Charge un fichier `.crx` et tous ses `import` récursivement.
 static void loader_load_file(ModuleLoader *ml, const char *path) {
     char *canon = realpath(path, NULL);
@@ -178,7 +214,15 @@ static void loader_load_file(ModuleLoader *ml, const char *path) {
             snprintf(rel, sizeof(rel), "%.*s.crx", (int)imp.path.length, imp.path.start);
         }
         char full[1024];
-        if (rel[0] == '/' || dir_len == 0) {
+        if (!imp.is_string && strncmp(rel, "std/", 4) == 0) {
+            if (!resolve_std_module_path(rel + 4, full, sizeof(full))) {
+                fprintf(stderr, "Erreur: module standard introuvable 'std/%.*s'.\n",
+                        (int)(imp.path.length > 4 ? imp.path.length - 4 : imp.path.length),
+                        imp.path.length > 4 ? imp.path.start + 4 : imp.path.start);
+                ml->had_error = true;
+                continue;
+            }
+        } else if (rel[0] == '/' || dir_len == 0) {
             snprintf(full, sizeof(full), "%s", rel);
         } else {
             snprintf(full, sizeof(full), "%.*s/%s", (int)dir_len, canon, rel);

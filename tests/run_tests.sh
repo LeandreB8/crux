@@ -1408,4 +1408,36 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: sema rejette valeur par défaut incompatible et arité invalide"
 
+# 64. Phase 6.2 : Résolution `import std/<module>` (CRUX_STD_PATH + erreur si introuvable)
+std_tmp_dir=$(mktemp -d /tmp/crux_std_XXXXXX)
+cat > "$std_tmp_dir/demo.crx" << 'EOF'
+op i32 std_magic(i32 x = 21) {
+    return x * 2
+}
+EOF
+cat > "$tmp_file" << 'EOF'
+import std/demo
+
+op i32 main(List<String> args) {
+    print("{std_magic()},{std_magic(5)}\n")
+    return 0
+}
+EOF
+run_std=$(CRUX_STD_PATH="$std_tmp_dir" ./crux run "$tmp_file")
+rm -rf "$std_tmp_dir"
+if [[ "$run_std" != "42,10" ]]; then
+    echo "FAIL: import std/demo attendu '42,10', obtenu '$run_std'"
+    exit 1
+fi
+
+cat > "$tmp_file" << 'EOF'
+import std/module_inexistant
+op i32 main(List<String> args) { return 0 }
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: crux aurait dû rejeter import std/module_inexistant"
+    exit 1
+fi
+echo "PASS: résolution import std/<module> (succès et erreur module introuvable)"
+
 echo "=== Tous les tests sont passés ==="

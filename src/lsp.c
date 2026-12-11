@@ -686,7 +686,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
         { "extend",     "mot-clé extend",           "Ajoute des méthodes à un `type` ou un type primitif (`extend i32 { ... }`)." },
         { "static",     "mot-clé static",           "Déclare un attribut ou une méthode de classe accessible via `NomType.membre`." },
         { "mem",        "mot-clé mem",              "Ouvre une arène mémoire locale : tout ce qui y est alloué est libéré en O(1) à la sortie du bloc." },
-        { "import",     "mot-clé import",           "Importe un module Crux (`import \"fichier.crx\"` ou `import nom`) sans doublon." },
+        { "import",     "mot-clé import",           "Importe un module Crux (`import \"fichier.crx\"`, `import nom` ou `import std/math`) sans doublon." },
         { "extern",     "mot-clé extern \"C\"",     "Déclare des prototypes de fonctions C externes (FFI)." },
         { "self",       "mot-clé self",             "Référence à l'instance courante (`*Type` dans une méthode, valeur dans `extend`)." },
         { "none",       "valeur none",              "Absence de valeur pour un type optionnel `?T` ou `?*T`." },

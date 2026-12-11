@@ -1496,6 +1496,28 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             } else if (target.kind == TOKEN_IDENT) {
                 is_str = false;
                 advance(&p);
+                // Supporte les chemins de modules hiérarchiques : `import std/math`, `import a/b`
+                if (check(&p, TOKEN_SLASH)) {
+                    char path_buf[512];
+                    size_t pos = 0;
+                    if (target.length < sizeof(path_buf)) {
+                        memcpy(path_buf, target.start, target.length);
+                        pos = target.length;
+                    }
+                    while (match(&p, TOKEN_SLASH)) {
+                        Token seg = expect(&p, TOKEN_IDENT, "Nom de module attendu après '/'");
+                        if (pos + 1 + seg.length < sizeof(path_buf)) {
+                            path_buf[pos++] = '/';
+                            memcpy(path_buf + pos, seg.start, seg.length);
+                            pos += seg.length;
+                        }
+                    }
+                    char *stored = (char *)arena_alloc(p.arena, pos + 1);
+                    memcpy(stored, path_buf, pos);
+                    stored[pos] = '\0';
+                    target.start = stored;
+                    target.length = pos;
+                }
             } else {
                 parser_error(&p, target, "Nom de module ou chemin \"fichier.crx\" attendu après 'import'");
                 advance(&p);

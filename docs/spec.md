@@ -243,6 +243,10 @@ mem {
 }
 ```
 
+* **Modules (`import`)** :
+  * `import "fichier.crx"` ou `import nom` (chemin relatif au fichier courant)
+  * `import std/<module>` (résolu automatiquement depuis `$CRUX_STD_PATH`, `<dossier_crux>/std/` ou `./std/`)
+
 * **Interopérabilité C** :
 
 ```crux

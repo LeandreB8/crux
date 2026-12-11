@@ -47,7 +47,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 
 ## Phase 6 — v0.6 : Confort langage & Bibliothèque standard (`std/`)
 - [x] Paramètres par défaut dans les fonctions, méthodes et constructeurs (`op void greet(String name = "monde")`)
-- [ ] Résolution `import std/<module>` par le compilateur
+- [x] Résolution `import std/<module>` par le compilateur
 - [ ] `std/math` : `PI`, `E`, `abs`, `min`, `max`, `clamp`, `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`
 - [ ] `std/time` : `now_ms()`, `now_ns()`, `sleep_ms()`, `type Stopwatch`
 - [ ] `std/random` : générateur `Rng` (xorshift64), `range(min, max)`, `next_f64()`
