@@ -1,0 +1,47 @@
+// Crux Standard Library: std/json
+// Lightweight JSON validation, field extraction, and string escaping.
+
+extern "C" {
+    op bool crx_json_is_valid(String src)
+    op ?String crx_json_get_raw(String src, String key)
+    op ?String crx_json_get_string(String src, String key)
+    op ?i64 crx_json_get_i64(String src, String key)
+    op ?f64 crx_json_get_f64(String src, String key)
+    op ?bool crx_json_get_bool(String src, String key)
+    op String crx_json_escape(String s)
+}
+
+type Json {
+    +static op bool is_valid(String src) {
+        return crx_json_is_valid(src)
+    }
+
+    +static op ?String get_raw(String src, String key) {
+        return crx_json_get_raw(src, key)
+    }
+
+    +static op ?String get_string(String src, String key) {
+        return crx_json_get_string(src, key)
+    }
+
+    +static op ?i64 get_i64(String src, String key) {
+        return crx_json_get_i64(src, key)
+    }
+
+    +static op ?f64 get_f64(String src, String key) {
+        return crx_json_get_f64(src, key)
+    }
+
+    +static op ?bool get_bool(String src, String key) {
+        return crx_json_get_bool(src, key)
+    }
+
+    +static op String escape(String s) {
+        return crx_json_escape(s)
+    }
+
+    +static op String quote(String s) {
+        var String esc = crx_json_escape(s)
+        return "\"{esc}\""
+    }
+}

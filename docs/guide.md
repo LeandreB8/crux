@@ -602,6 +602,13 @@ Import: `import std/os` — provides `Os`:
 * `Os.exec(String cmd) -> i32`: runs a shell command and returns its exit code
 * `Os.exit(i32 code = 0)`: terminates the process immediately
 
+#### `std/json`
+Import: `import std/json` — provides `Json`:
+* `Json.is_valid(String src) -> bool`: validates JSON syntax
+* `Json.get_string(src, key) -> ?String`, `Json.get_i64(src, key) -> ?i64`, `Json.get_f64(src, key) -> ?f64`, `Json.get_bool(src, key) -> ?bool`
+* `Json.get_raw(src, key) -> ?String`: extracts a nested JSON object/array as raw JSON
+* `Json.escape(String s) -> String`, `Json.quote(String s) -> String`
+
 ---
 
 ## 13. C Interoperability (`extern "C"`)

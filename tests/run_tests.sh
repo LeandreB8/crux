@@ -1929,4 +1929,30 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: function types (op Ret(Params)), lambdas, and named function values"
 
+# 77. Phase 8.5a : std/json (is_valid, get_string/i64/f64/bool/raw, escape, quote)
+cat > "$tmp_file" << 'EOF'
+import std/json
+
+op i32 main(List<String> args) {
+    var String doc = "\{\"name\":\"Crux\",\"ver\":8,\"pi\":3.14,\"ok\":true,\"meta\":\{\"lang\":\"crx\"\}\}"
+    var bool v1 = Json.is_valid(doc)
+    var bool v2 = Json.is_valid("\{\"bad\": \}")
+    var String name = Json.get_string(doc, "name") else "?"
+    var i64 ver = Json.get_i64(doc, "ver") else -1
+    var f64 pi = Json.get_f64(doc, "pi") else 0.0
+    var bool ok = Json.get_bool(doc, "ok") else false
+    var String meta = Json.get_raw(doc, "meta") else "\{\}"
+    var String lang = Json.get_string(meta, "lang") else "?"
+    var String q = Json.quote("a\"b")
+    print("{v1},{v2}|{name}|{ver}|{pi}|{ok}|{lang}|{q}\n")
+    return 0
+}
+EOF
+json_out=$(./crux run "$tmp_file")
+if [[ "$json_out" != "true,false|Crux|8|3.14|true|crx|\"a\\\"b\"" ]]; then
+    echo "FAIL: std/json expected 'true,false|Crux|8|3.14|true|crx|\"a\\\"b\"', got '$json_out'"
+    exit 1
+fi
+echo "PASS: std/json (is_valid, get_string/i64/f64/bool/raw, escape, quote)"
+
 echo "=== Tous les tests sont passés ==="
