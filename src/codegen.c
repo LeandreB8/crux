@@ -746,6 +746,25 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    }\n", out);
     fputs("    return h;\n", out);
     fputs("}\n\n", out);
+
+    // Helpers temps haute précision (utilisés par std/time via extern "C")
+    fputs("int64_t crx_time_now_ns(void) {\n", out);
+    fputs("    struct timespec ts;\n", out);
+    fputs("    clock_gettime(CLOCK_MONOTONIC, &ts);\n", out);
+    fputs("    return (int64_t)ts.tv_sec * INT64_C(1000000000) + (int64_t)ts.tv_nsec;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("int64_t crx_time_now_ms(void) {\n", out);
+    fputs("    return crx_time_now_ns() / INT64_C(1000000);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("void crx_time_sleep_ms(int64_t ms) {\n", out);
+    fputs("    if (ms <= 0) return;\n", out);
+    fputs("    struct timespec req;\n", out);
+    fputs("    req.tv_sec = (time_t)(ms / 1000);\n", out);
+    fputs("    req.tv_nsec = (long)((ms % 1000) * 1000000);\n", out);
+    fputs("    nanosleep(&req, NULL);\n", out);
+    fputs("}\n\n", out);
 }
 
 // Émet les définitions C11 des types optionnels `CrxOpt_<T>` et de leurs helpers `crx_unwrap_*`.
@@ -2715,13 +2734,15 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     cg.scope = NULL;
 
     fputs("// Code C11 généré automatiquement par le compilateur Crux\n", out);
+    fputs("#define _POSIX_C_SOURCE 200809L\n", out);
     fputs("#include <inttypes.h>\n", out);
     fputs("#include <stdbool.h>\n", out);
     fputs("#include <stddef.h>\n", out);
     fputs("#include <stdint.h>\n", out);
     fputs("#include <stdio.h>\n", out);
     fputs("#include <stdlib.h>\n", out);
-    fputs("#include <string.h>\n\n", out);
+    fputs("#include <string.h>\n", out);
+    fputs("#include <time.h>\n\n", out);
 
     emit_runtime_helpers(out);
     emit_optional_helpers(out);

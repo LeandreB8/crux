@@ -1,0 +1,40 @@
+// Bibliothèque standard Crux : std/time
+// Horloge monotone haute précision, pause et chronomètre (Stopwatch).
+
+extern "C" {
+    op i64 crx_time_now_ns()
+    op i64 crx_time_now_ms()
+    op void crx_time_sleep_ms(i64 ms)
+}
+
+op i64 now_ns() {
+    return crx_time_now_ns()
+}
+
+op i64 now_ms() {
+    return crx_time_now_ms()
+}
+
+op void sleep_ms(i64 ms) {
+    crx_time_sleep_ms(ms)
+}
+
+type Stopwatch {
+    -var i64 start_ns = 0
+
+    Stopwatch() {
+        self.start_ns = crx_time_now_ns()
+    }
+
+    +op void reset() {
+        self.start_ns = crx_time_now_ns()
+    }
+
+    +op i64 elapsed_ns() {
+        return crx_time_now_ns() - self.start_ns
+    }
+
+    +op i64 elapsed_ms() {
+        return (crx_time_now_ns() - self.start_ns) / 1000000
+    }
+}

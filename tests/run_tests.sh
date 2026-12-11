@@ -1470,4 +1470,31 @@ if [[ "$run_math" != "true,true|4.5,3,7,10|9,256,0,1,3,4|12,0" ]]; then
 fi
 echo "PASS: std/math (PI, E, abs, min, max, clamp, sqrt, pow, sin, cos, floor, ceil)"
 
+# 66. Phase 6.4 : Bibliothèque standard `std/time` (`now_ms`, `now_ns`, `sleep_ms`, `Stopwatch`)
+cat > "$tmp_file" << 'EOF'
+import std/time
+
+op i32 main(List<String> args) {
+    var Stopwatch sw = Stopwatch()
+    var i64 t0 = now_ns()
+    var i64 m0 = now_ms()
+    sleep_ms(15)
+    var i64 t1 = now_ns()
+    var i64 m1 = now_ms()
+    var i64 el_ms = sw.elapsed_ms()
+    var i64 el_ns = sw.elapsed_ns()
+    sw.reset()
+    var i64 after_reset = sw.elapsed_ms()
+    var bool ok = (t1 > t0) && (m1 >= m0) && (el_ms >= 10) && (el_ns >= 10000000) && (after_reset < el_ms)
+    print("{ok}\n")
+    return 0
+}
+EOF
+run_time=$(./crux run "$tmp_file")
+if [[ "$run_time" != "true" ]]; then
+    echo "FAIL: std/time attendu 'true', obtenu '$run_time'"
+    exit 1
+fi
+echo "PASS: std/time (now_ms, now_ns, sleep_ms, Stopwatch)"
+
 echo "=== Tous les tests sont passés ==="
