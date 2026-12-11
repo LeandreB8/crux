@@ -50,7 +50,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Résolution `import std/<module>` par le compilateur
 - [x] `std/math` : `PI`, `E`, `abs`, `min`, `max`, `clamp`, `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`
 - [x] `std/time` : `now_ms()`, `now_ns()`, `sleep_ms()`, `type Stopwatch`
-- [ ] `std/random` : générateur `Rng` (xorshift64), `range(min, max)`, `next_f64()`
+- [x] `std/random` : générateur `Rng` (xorshift64), `range(min, max)`, `next_f64()`
 - [ ] `std/str` : `extend String` (`is_empty`, `contains`, `starts_with`, `trim`, `split`, `parse_i32`)
 - [ ] `std/os` : `env()`, `exit()`, `cwd()`, `exec()`
 

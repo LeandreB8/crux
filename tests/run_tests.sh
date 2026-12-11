@@ -1497,4 +1497,40 @@ if [[ "$run_time" != "true" ]]; then
 fi
 echo "PASS: std/time (now_ms, now_ns, sleep_ms, Stopwatch)"
 
+# 67. Phase 6.5 : Bibliothèque standard `std/random` (Rng xorshift64, range, next_f64, seed par défaut)
+cat > "$tmp_file" << 'EOF'
+import std/time
+import std/random
+
+op i32 main(List<String> args) {
+    var Rng r1 = Rng(12345)
+    var Rng r2 = Rng(12345)
+    var bool det_ok = (r1.next_u64() == r2.next_u64()) && (r1.next_u64() == r2.next_u64())
+
+    var bool range_ok = true
+    var bool f64_ok = true
+    for (i32 i in 0..100) {
+        var i64 v = r1.range(10, 20)
+        if (v < 10 || v > 20) {
+            range_ok = false
+        }
+        var f64 f = r1.next_f64()
+        if (f < 0.0 || f >= 1.0) {
+            f64_ok = false
+        }
+    }
+
+    var Rng r_auto = Rng()
+    var bool auto_ok = r_auto.next_u64() != 0
+    print("{det_ok},{range_ok},{f64_ok},{auto_ok}\n")
+    return 0
+}
+EOF
+run_rng=$(./crux run "$tmp_file")
+if [[ "$run_rng" != "true,true,true,true" ]]; then
+    echo "FAIL: std/random attendu 'true,true,true,true', obtenu '$run_rng'"
+    exit 1
+fi
+echo "PASS: std/random (Rng xorshift64, range, next_f64, déduplication import std/time)"
+
 echo "=== Tous les tests sont passés ==="

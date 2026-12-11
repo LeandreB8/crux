@@ -765,6 +765,19 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    req.tv_nsec = (long)((ms % 1000) * 1000000);\n", out);
     fputs("    nanosleep(&req, NULL);\n", out);
     fputs("}\n\n", out);
+
+    // Helpers PRNG xorshift64 (utilisés par std/random via extern "C")
+    fputs("uint64_t crx_xorshift64(uint64_t x) {\n", out);
+    fputs("    if (x == 0) x = UINT64_C(88172645463325252);\n", out);
+    fputs("    x ^= x << 13;\n", out);
+    fputs("    x ^= x >> 7;\n", out);
+    fputs("    x ^= x << 17;\n", out);
+    fputs("    return x;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("double crx_u64_to_unit_f64(uint64_t x) {\n", out);
+    fputs("    return (double)(x >> 11) * (1.0 / 9007199254740992.0);\n", out);
+    fputs("}\n\n", out);
 }
 
 // Émet les définitions C11 des types optionnels `CrxOpt_<T>` et de leurs helpers `crx_unwrap_*`.

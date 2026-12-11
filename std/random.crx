@@ -1,0 +1,50 @@
+// Bibliothèque standard Crux : std/random
+// Générateur pseudo-aléatoire rapide xorshift64.
+
+import std/time
+
+extern "C" {
+    op u64 crx_xorshift64(u64 state)
+    op f64 crx_u64_to_unit_f64(u64 x)
+}
+
+type Rng {
+    -var u64 state = 0
+
+    Rng(u64 seed = 0) {
+        if (seed == 0) {
+            var u64 t = u64(now_ns())
+            if (t == 0) {
+                self.state = 88172645463325252
+            }
+            else {
+                self.state = t
+            }
+        }
+        else {
+            self.state = seed
+        }
+    }
+
+    +op u64 next_u64() {
+        self.state = crx_xorshift64(self.state)
+        return self.state
+    }
+
+    +op i64 range(i64 min, i64 max) {
+        if (max <= min) {
+            return min
+        }
+        var u64 span = u64(max - min + 1)
+        var u64 r = self.next_u64() % span
+        return min + i64(r)
+    }
+
+    +op f64 next_f64() {
+        return crx_u64_to_unit_f64(self.next_u64())
+    }
+
+    +op bool next_bool() {
+        return (self.next_u64() % 2) == 0
+    }
+}
