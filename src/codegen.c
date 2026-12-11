@@ -396,6 +396,17 @@ static void emit_sema_suffix(Codegen *cg, const SemaType *type) {
         fprintf(cg->out, "Enum_%.*s", (int)type->name_len, type->name);
     } else if (type != NULL && type->kind == STYPE_STRUCT) {
         fprintf(cg->out, "Type_%.*s", (int)type->name_len, type->name);
+    } else if (type != NULL && type->kind == STYPE_FUNC) {
+        fputs("Fn_", cg->out);
+        emit_sema_suffix(cg, type->inner);
+        if (type->param_count == 0) {
+            fputs("_void", cg->out);
+        } else {
+            for (size_t i = 0; i < type->param_count; i++) {
+                fputs("_", cg->out);
+                emit_sema_suffix(cg, type->param_types[i]);
+            }
+        }
     } else {
         fputs(opt_suffix(type != NULL ? type->kind : STYPE_I32), cg->out);
     }
@@ -403,6 +414,19 @@ static void emit_sema_suffix(Codegen *cg, const SemaType *type) {
 
 // Emits the type suffix for CrxOpt_/CrxRes_ from a TypeExpr.
 static void emit_type_suffix(Codegen *cg, const TypeExpr *type) {
+    if (type != NULL && type->kind == TYPE_FUNC) {
+        fputs("Fn_", cg->out);
+        emit_type_suffix(cg, type->as.func.return_type);
+        if (type->as.func.param_count == 0) {
+            fputs("_void", cg->out);
+        } else {
+            for (size_t i = 0; i < type->as.func.param_count; i++) {
+                fputs("_", cg->out);
+                emit_type_suffix(cg, type->as.func.param_types[i]);
+            }
+        }
+        return;
+    }
     if (type != NULL && type->kind == TYPE_SIMPLE) {
         Token name = type->as.simple.name;
         if (cg_is_enum_name(cg, name.start, name.length)) {
@@ -473,6 +497,11 @@ static void emit_sema_c_type(Codegen *cg, const SemaType *type) {
         emit_sema_suffix(cg, type->inner);
         return;
     }
+    if (type->kind == STYPE_FUNC) {
+        fputs("Crx", cg->out);
+        emit_sema_suffix(cg, type);
+        return;
+    }
     switch (type->kind) {
         case STYPE_VOID:   fputs("void", cg->out); break;
         case STYPE_BOOL:   fputs("bool", cg->out); break;
@@ -518,6 +547,11 @@ static void emit_c_type(Codegen *cg, const TypeExpr *type) {
         const TypeExpr *inner = type->as.modifier.inner;
         fputs("CrxRes_", cg->out);
         emit_type_suffix(cg, inner);
+        return;
+    }
+    if (type->kind == TYPE_FUNC) {
+        fputs("Crx", cg->out);
+        emit_type_suffix(cg, type);
         return;
     }
     if (type->kind == TYPE_GENERIC && type->as.generic.arg_count == 1) {
@@ -1981,7 +2015,9 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             }
 
             const OpDecl *callee_op = NULL;
-            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT) {
+            if (expr->as.call.callee != NULL && expr->as.call.callee->kind == EXPR_IDENT &&
+                (expr->as.call.callee->resolved_type == NULL ||
+                 expr->as.call.callee->resolved_type->kind != STYPE_FUNC)) {
                 Token name = expr->as.call.callee->as.literal.token;
                 callee_op = cg_find_op(cg, name.start, name.length);
             }
@@ -2146,6 +2182,10 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             }
             break;
         }
+
+        case EXPR_LAMBDA:
+            fprintf(cg->out, "__crx_lambda_%d", expr->as.lambda.lambda_id);
+            break;
     }
 }
 
@@ -3061,6 +3101,9 @@ static void collect_hash_in_expr(const Codegen *cg, const Expr *e,
                 collect_hash_in_expr(cg, e->as.interp.parts[i], specs, count, max_specs);
             }
             break;
+        case EXPR_LAMBDA:
+            collect_hash_in_stmt(cg, e->as.lambda.body, specs, count, max_specs);
+            break;
         default: break;
     }
 }
@@ -3321,6 +3364,212 @@ static void emit_hash_collection_decls(const Codegen *cg) {
     }
 }
 
+// =========================================================================
+// Function pointer typedefs (`CrxFn_*`) and lifted lambda functions
+// =========================================================================
+
+typedef struct {
+    char name[256];
+    const TypeExpr *type;
+} FnTypedefEntry;
+
+// Formats the suffix of a TypeExpr into a string buffer for deduplicating CrxFn_ typedefs.
+static void format_type_suffix_buf(const Codegen *cg, const TypeExpr *t, char *buf, size_t cap) {
+    if (t == NULL) {
+        snprintf(buf, cap, "i32");
+        return;
+    }
+    if (t->kind == TYPE_FUNC) {
+        char rbuf[64];
+        format_type_suffix_buf(cg, t->as.func.return_type, rbuf, sizeof(rbuf));
+        int n = snprintf(buf, cap, "Fn_%s", rbuf);
+        if (t->as.func.param_count == 0) {
+            if (n > 0 && (size_t)n < cap) {
+                snprintf(buf + n, cap - (size_t)n, "_void");
+            }
+        } else {
+            for (size_t i = 0; i < t->as.func.param_count && n > 0 && (size_t)n < cap; i++) {
+                char pbuf[64];
+                format_type_suffix_buf(cg, t->as.func.param_types[i], pbuf, sizeof(pbuf));
+                n += snprintf(buf + n, cap - (size_t)n, "_%s", pbuf);
+            }
+        }
+        return;
+    }
+    if (t->kind == TYPE_SIMPLE) {
+        Token name = t->as.simple.name;
+        if (cg_is_enum_name(cg, name.start, name.length)) {
+            snprintf(buf, cap, "Enum_%.*s", (int)name.length, name.start);
+            return;
+        }
+        if (cg_find_type(cg, name.start, name.length) != NULL) {
+            snprintf(buf, cap, "Type_%.*s", (int)name.length, name.start);
+            return;
+        }
+    }
+    snprintf(buf, cap, "%s", opt_suffix(type_expr_kind(t)));
+}
+
+// Registers a TYPE_FUNC typedef if not already present.
+static void register_fn_typedef(const Codegen *cg, const TypeExpr *t,
+                                FnTypedefEntry *entries, size_t *count, size_t max_entries) {
+    if (t == NULL) return;
+    if (t->kind == TYPE_POINTER || t->kind == TYPE_OPTIONAL || t->kind == TYPE_FALLIBLE) {
+        register_fn_typedef(cg, t->as.modifier.inner, entries, count, max_entries);
+        return;
+    }
+    if (t->kind == TYPE_GENERIC) {
+        for (size_t i = 0; i < t->as.generic.arg_count; i++) {
+            register_fn_typedef(cg, t->as.generic.type_args[i], entries, count, max_entries);
+        }
+        return;
+    }
+    if (t->kind != TYPE_FUNC) return;
+    register_fn_typedef(cg, t->as.func.return_type, entries, count, max_entries);
+    for (size_t i = 0; i < t->as.func.param_count; i++) {
+        register_fn_typedef(cg, t->as.func.param_types[i], entries, count, max_entries);
+    }
+    char name[256];
+    format_type_suffix_buf(cg, t, name, sizeof(name));
+    for (size_t i = 0; i < *count; i++) {
+        if (strcmp(entries[i].name, name) == 0) {
+            return;
+        }
+    }
+    if (*count < max_entries) {
+        snprintf(entries[*count].name, sizeof(entries[*count].name), "%s", name);
+        entries[*count].type = t;
+        (*count)++;
+    }
+}
+
+static void collect_fn_in_stmt(const Codegen *cg, const Stmt *s,
+                               FnTypedefEntry *entries, size_t *count, size_t max_entries,
+                               Expr **lambdas, size_t *lcount, size_t max_lambdas);
+
+// Collects function typedefs and lambda expressions inside an Expr.
+static void collect_fn_in_expr(const Codegen *cg, Expr *e,
+                               FnTypedefEntry *entries, size_t *count, size_t max_entries,
+                               Expr **lambdas, size_t *lcount, size_t max_lambdas) {
+    if (e == NULL) return;
+    switch (e->kind) {
+        case EXPR_UNARY:
+            collect_fn_in_expr(cg, e->as.unary.operand, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_BINARY:
+            collect_fn_in_expr(cg, e->as.binary.left, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_expr(cg, e->as.binary.right, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_CALL:
+            collect_fn_in_expr(cg, e->as.call.callee, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            for (size_t i = 0; i < e->as.call.arg_count; i++) {
+                collect_fn_in_expr(cg, e->as.call.args[i], entries, count, max_entries, lambdas, lcount, max_lambdas);
+            }
+            break;
+        case EXPR_CAST:
+            register_fn_typedef(cg, e->as.cast.target_type, entries, count, max_entries);
+            collect_fn_in_expr(cg, e->as.cast.expr, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_OR_ELSE:
+            collect_fn_in_expr(cg, e->as.or_else.optional_expr, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_expr(cg, e->as.or_else.fallback_expr, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_CATCH:
+            collect_fn_in_expr(cg, e->as.catch_expr.fallible_expr, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_stmt(cg, e->as.catch_expr.handler, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_MEMBER:
+            collect_fn_in_expr(cg, e->as.member.object, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_INDEX:
+            collect_fn_in_expr(cg, e->as.index_expr.target, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_expr(cg, e->as.index_expr.index, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case EXPR_GENERIC_NEW:
+            register_fn_typedef(cg, e->as.generic_new.type, entries, count, max_entries);
+            break;
+        case EXPR_INTERP:
+            for (size_t i = 0; i < e->as.interp.part_count; i++) {
+                collect_fn_in_expr(cg, e->as.interp.parts[i], entries, count, max_entries, lambdas, lcount, max_lambdas);
+            }
+            break;
+        case EXPR_LAMBDA:
+            if (*lcount < max_lambdas) {
+                e->as.lambda.lambda_id = (int)(*lcount);
+                lambdas[(*lcount)++] = e;
+            }
+            register_fn_typedef(cg, e->as.lambda.return_type, entries, count, max_entries);
+            for (size_t i = 0; i < e->as.lambda.param_count; i++) {
+                register_fn_typedef(cg, e->as.lambda.params[i].type, entries, count, max_entries);
+            }
+            collect_fn_in_stmt(cg, e->as.lambda.body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        default:
+            break;
+    }
+}
+
+// Collects function typedefs and lambda expressions inside a Stmt.
+static void collect_fn_in_stmt(const Codegen *cg, const Stmt *s,
+                               FnTypedefEntry *entries, size_t *count, size_t max_entries,
+                               Expr **lambdas, size_t *lcount, size_t max_lambdas) {
+    if (s == NULL) return;
+    switch (s->kind) {
+        case STMT_BLOCK:
+        case STMT_MEM:
+            for (size_t i = 0; i < s->as.block.count; i++) {
+                collect_fn_in_stmt(cg, s->as.block.stmts[i], entries, count, max_entries, lambdas, lcount, max_lambdas);
+            }
+            break;
+        case STMT_VAR_DECL:
+            register_fn_typedef(cg, s->as.var_decl.type, entries, count, max_entries);
+            collect_fn_in_expr(cg, s->as.var_decl.init, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_ASSIGN:
+            collect_fn_in_expr(cg, s->as.assign.target, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_expr(cg, s->as.assign.value, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_IF:
+            collect_fn_in_expr(cg, s->as.if_stmt.condition, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_stmt(cg, s->as.if_stmt.then_branch, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_stmt(cg, s->as.if_stmt.else_branch, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_SWITCH:
+            collect_fn_in_expr(cg, s->as.switch_stmt.subject, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            for (size_t i = 0; i < s->as.switch_stmt.case_count; i++) {
+                collect_fn_in_expr(cg, s->as.switch_stmt.cases[i].value, entries, count, max_entries, lambdas, lcount, max_lambdas);
+                collect_fn_in_stmt(cg, s->as.switch_stmt.cases[i].body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            }
+            collect_fn_in_stmt(cg, s->as.switch_stmt.default_body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_FOR_RANGE:
+            collect_fn_in_expr(cg, s->as.for_range.start, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_expr(cg, s->as.for_range.end, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_stmt(cg, s->as.for_range.body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_FOR_IN:
+            register_fn_typedef(cg, s->as.for_in.var_type, entries, count, max_entries);
+            collect_fn_in_expr(cg, s->as.for_in.iterable, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_stmt(cg, s->as.for_in.body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_FOR_COND:
+            collect_fn_in_expr(cg, s->as.for_cond.condition, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            collect_fn_in_stmt(cg, s->as.for_cond.body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_FOR_INF:
+            collect_fn_in_stmt(cg, s->as.for_inf.body, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_RETURN:
+            collect_fn_in_expr(cg, s->as.return_stmt.value, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        case STMT_EXPR:
+            collect_fn_in_expr(cg, s->as.expr_stmt.expr, entries, count, max_entries, lambdas, lcount, max_lambdas);
+            break;
+        default:
+            break;
+    }
+}
+
 // Translates a full Crux Program into a standalone C11 source file.
 bool codegen_emit_c(const Program *program, FILE *out) {
     Codegen cg;
@@ -3352,6 +3601,80 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     emit_runtime_helpers(out);
     emit_optional_helpers(out);
     emit_enum_decls(out, program);
+
+    // Collect all function pointer typedefs and lambda expressions across the program.
+    FnTypedefEntry fn_entries[128];
+    size_t fn_count = 0;
+    Expr *lambdas[256];
+    size_t lambda_count = 0;
+
+    for (size_t i = 0; i < program->type_count; i++) {
+        const TypeDecl *td = program->types[i];
+        for (size_t f = 0; f < td->field_count; f++) {
+            register_fn_typedef(&cg, td->fields[f].type, fn_entries, &fn_count, 128);
+            collect_fn_in_expr(&cg, td->fields[f].default_init, fn_entries, &fn_count, 128, lambdas, &lambda_count, 256);
+        }
+        if (td->ctor != NULL) {
+            for (size_t p = 0; p < td->ctor->param_count; p++) {
+                register_fn_typedef(&cg, td->ctor->params[p].type, fn_entries, &fn_count, 128);
+            }
+            collect_fn_in_stmt(&cg, td->ctor->body, fn_entries, &fn_count, 128, lambdas, &lambda_count, 256);
+        }
+        for (size_t m = 0; m < td->method_count; m++) {
+            const OpDecl *mop = &td->methods[m].op;
+            register_fn_typedef(&cg, mop->return_type, fn_entries, &fn_count, 128);
+            for (size_t p = 0; p < mop->param_count; p++) {
+                register_fn_typedef(&cg, mop->params[p].type, fn_entries, &fn_count, 128);
+            }
+            collect_fn_in_stmt(&cg, mop->body, fn_entries, &fn_count, 128, lambdas, &lambda_count, 256);
+        }
+    }
+    for (size_t i = 0; i < program->extend_count; i++) {
+        for (size_t m = 0; m < program->extends[i]->method_count; m++) {
+            const OpDecl *mop = &program->extends[i]->methods[m].op;
+            register_fn_typedef(&cg, mop->return_type, fn_entries, &fn_count, 128);
+            for (size_t p = 0; p < mop->param_count; p++) {
+                register_fn_typedef(&cg, mop->params[p].type, fn_entries, &fn_count, 128);
+            }
+            collect_fn_in_stmt(&cg, mop->body, fn_entries, &fn_count, 128, lambdas, &lambda_count, 256);
+        }
+    }
+    for (size_t i = 0; i < program->op_count; i++) {
+        const OpDecl *op = program->ops[i];
+        register_fn_typedef(&cg, op->return_type, fn_entries, &fn_count, 128);
+        for (size_t p = 0; p < op->param_count; p++) {
+            register_fn_typedef(&cg, op->params[p].type, fn_entries, &fn_count, 128);
+        }
+        collect_fn_in_stmt(&cg, op->body, fn_entries, &fn_count, 128, lambdas, &lambda_count, 256);
+    }
+
+    if (fn_count > 0) {
+        fputs("// Forward struct declarations for function pointer typedefs\n", out);
+        for (size_t i = 0; i < program->type_count; i++) {
+            const TypeDecl *td = program->types[i];
+            fprintf(out, "typedef struct CrxType_%.*s CrxType_%.*s;\n",
+                    (int)td->name.length, td->name.start,
+                    (int)td->name.length, td->name.start);
+        }
+        fputs("// Function pointer typedefs\n", out);
+        for (size_t i = 0; i < fn_count; i++) {
+            const TypeExpr *ft = fn_entries[i].type;
+            fputs("typedef ", out);
+            emit_c_type(&cg, ft->as.func.return_type);
+            fprintf(out, " (*Crx%s)(", fn_entries[i].name);
+            if (ft->as.func.param_count == 0) {
+                fputs("void", out);
+            } else {
+                for (size_t p = 0; p < ft->as.func.param_count; p++) {
+                    if (p > 0) fputs(", ", out);
+                    emit_c_type(&cg, ft->as.func.param_types[p]);
+                }
+            }
+            fputs(");\n", out);
+        }
+        fputs("\n", out);
+    }
+
     emit_type_decls(&cg);
     emit_collection_decls(&cg);
     emit_string_and_os_helpers(out);
@@ -3491,6 +3814,40 @@ bool codegen_emit_c(const Program *program, FILE *out) {
             cg.indent = 0;
             fputs("}\n\n", out);
         }
+    }
+
+    // 1d. Lifted anonymous functions (lambdas)
+    for (size_t i = 0; i < lambda_count; i++) {
+        const Expr *lam = lambdas[i];
+        cg.current_return_type = lam->as.lambda.return_type;
+        cg.in_main = false;
+        cg.in_ctor = false;
+        cg.mem_depth = 0;
+        fputs("static ", out);
+        emit_c_type(&cg, lam->as.lambda.return_type);
+        fprintf(out, " __crx_lambda_%d(", lam->as.lambda.lambda_id);
+        if (lam->as.lambda.param_count == 0) {
+            fputs("void", out);
+        } else {
+            for (size_t p = 0; p < lam->as.lambda.param_count; p++) {
+                if (p > 0) fputs(", ", out);
+                emit_c_type(&cg, lam->as.lambda.params[p].type);
+                fputs(" ", out);
+                emit_token(&cg, lam->as.lambda.params[p].name);
+            }
+        }
+        fputs(") {\n", out);
+        cg.indent = 1;
+        cg_push_scope(&cg);
+        for (size_t p = 0; p < lam->as.lambda.param_count; p++) {
+            cg_add_var(&cg, lam->as.lambda.params[p].name, type_expr_kind(lam->as.lambda.params[p].type));
+        }
+        for (size_t s = 0; s < lam->as.lambda.body->as.block.count; s++) {
+            emit_stmt(&cg, lam->as.lambda.body->as.block.stmts[s]);
+        }
+        cg_pop_scope(&cg);
+        cg.indent = 0;
+        fputs("}\n\n", out);
     }
 
     // 2. Full definitions for each `op` function (excluding `extern "C"`)

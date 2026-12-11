@@ -90,6 +90,14 @@ static void mangle_type_expr(const TypeExpr *t, char *buf, size_t cap, size_t *p
                 mangle_type_expr(t->as.generic.type_args[i], buf, cap, pos);
             }
             break;
+        case TYPE_FUNC:
+            mangle_append(buf, cap, pos, "fn_", 3);
+            mangle_type_expr(t->as.func.return_type, buf, cap, pos);
+            for (size_t i = 0; i < t->as.func.param_count; i++) {
+                mangle_append(buf, cap, pos, "_", 1);
+                mangle_type_expr(t->as.func.param_types[i], buf, cap, pos);
+            }
+            break;
     }
 }
 
@@ -186,6 +194,16 @@ static TypeExpr *clone_type_expr(Arena *arena, const TypeExpr *t,
                                                            tparams, targs, tcount);
             }
         }
+    } else if (t->kind == TYPE_FUNC) {
+        copy->as.func.return_type = clone_type_expr(arena, t->as.func.return_type, tparams, targs, tcount);
+        size_t n = t->as.func.param_count;
+        if (n > 0) {
+            copy->as.func.param_types = (TypeExpr **)arena_alloc(arena, n * sizeof(TypeExpr *));
+            for (size_t i = 0; i < n; i++) {
+                copy->as.func.param_types[i] = clone_type_expr(arena, t->as.func.param_types[i],
+                                                               tparams, targs, tcount);
+            }
+        }
     }
     return copy;
 }
@@ -265,6 +283,21 @@ static Expr *clone_expr(Arena *arena, const Expr *e,
                     copy->as.interp.parts[i] = clone_expr(arena, e->as.interp.parts[i], tparams, targs, tcount);
                 }
             }
+            break;
+        case EXPR_LAMBDA:
+            copy->as.lambda.return_type = clone_type_expr(arena, e->as.lambda.return_type, tparams, targs, tcount);
+            if (e->as.lambda.param_count > 0) {
+                size_t n = e->as.lambda.param_count;
+                copy->as.lambda.params = (Param *)arena_alloc(arena, n * sizeof(Param));
+                for (size_t i = 0; i < n; i++) {
+                    copy->as.lambda.params[i] = e->as.lambda.params[i];
+                    copy->as.lambda.params[i].type = clone_type_expr(arena, e->as.lambda.params[i].type,
+                                                                     tparams, targs, tcount);
+                    copy->as.lambda.params[i].default_value = clone_expr(arena, e->as.lambda.params[i].default_value,
+                                                                         tparams, targs, tcount);
+                }
+            }
+            copy->as.lambda.body = clone_stmt(arena, e->as.lambda.body, tparams, targs, tcount);
             break;
     }
     return copy;
@@ -471,6 +504,13 @@ static void mono_walk_type(MonoState *m, TypeExpr *t) {
         mono_walk_type(m, t->as.modifier.inner);
         return;
     }
+    if (t->kind == TYPE_FUNC) {
+        mono_walk_type(m, t->as.func.return_type);
+        for (size_t i = 0; i < t->as.func.param_count; i++) {
+            mono_walk_type(m, t->as.func.param_types[i]);
+        }
+        return;
+    }
     if (t->kind != TYPE_GENERIC) {
         return;
     }
@@ -609,6 +649,14 @@ static void mono_walk_expr(MonoState *m, Expr *e) {
             for (size_t i = 0; i < e->as.interp.part_count; i++) {
                 mono_walk_expr(m, e->as.interp.parts[i]);
             }
+            break;
+        case EXPR_LAMBDA:
+            mono_walk_type(m, e->as.lambda.return_type);
+            for (size_t i = 0; i < e->as.lambda.param_count; i++) {
+                mono_walk_type(m, e->as.lambda.params[i].type);
+                mono_walk_expr(m, e->as.lambda.params[i].default_value);
+            }
+            mono_walk_stmt(m, e->as.lambda.body);
             break;
     }
 }

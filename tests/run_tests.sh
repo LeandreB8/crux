@@ -1874,4 +1874,59 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: user-defined generics (monomorphization: Box<T>, Pair<A, B>, op<T>, nested, List<Box<i32>>)"
 
+# 76. Phase 8.4 : Function types (`op Ret(P1, P2)`), lambdas, and named function values
+cat > "$tmp_file" << 'EOF'
+op i32 apply(op i32(i32) f, i32 x) {
+    return f(x)
+}
+
+op i32 square(i32 n) {
+    return n * n
+}
+
+op bool filter_count(List<i32> xs, op bool(i32) pred) {
+    var i32 count = 0
+    for (i32 x in xs) {
+        if (pred(x)) {
+            count += 1
+        }
+    }
+    return count == 2
+}
+
+op i32 main(List<String> args) {
+    var op i32(i32) triple = op i32(i32 n) { return n * 3 }
+    var i32 r1 = apply(triple, 7)
+    var i32 r2 = apply(op i32(i32 n) { return n + 10 }, 5)
+    var i32 r3 = apply(square, 6)
+    var List<i32> nums = List<i32>()
+    nums.push(1)
+    nums.push(4)
+    nums.push(7)
+    nums.push(10)
+    var bool ok = filter_count(nums, op bool(i32 v) { return v % 2 == 0 })
+    print("{r1}|{r2}|{r3}|{ok}\n")
+    return 0
+}
+EOF
+lam_out=$(./crux run "$tmp_file")
+if [[ "$lam_out" != "21|15|36|true" ]]; then
+    echo "FAIL: lambdas expected '21|15|36|true', got '$lam_out'"
+    exit 1
+fi
+
+# Reject mismatched function signature
+cat > "$tmp_file" << 'EOF'
+op i32 apply(op i32(i32) f, i32 x) { return f(x) }
+op i32 main(List<String> args) {
+    var i32 r = apply(op bool(i32 n) { return n > 0 }, 5)
+    return r
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema should reject mismatched function type signature"
+    exit 1
+fi
+echo "PASS: function types (op Ret(Params)), lambdas, and named function values"
+
 echo "=== Tous les tests sont passés ==="

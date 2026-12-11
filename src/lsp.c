@@ -578,6 +578,16 @@ static void sb_append_type_expr(StrBuf *sb, const TypeExpr *t) {
             sb_append(sb, "!");
             sb_append_type_expr(sb, t->as.modifier.inner);
             break;
+        case TYPE_FUNC:
+            sb_append(sb, "op ");
+            sb_append_type_expr(sb, t->as.func.return_type);
+            sb_append(sb, "(");
+            for (size_t i = 0; i < t->as.func.param_count; i++) {
+                if (i > 0) sb_append(sb, ", ");
+                sb_append_type_expr(sb, t->as.func.param_types[i]);
+            }
+            sb_append(sb, ")");
+            break;
     }
 }
 

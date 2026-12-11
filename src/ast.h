@@ -9,6 +9,7 @@
 typedef struct TypeExpr TypeExpr;
 typedef struct Expr Expr;
 typedef struct Stmt Stmt;
+typedef struct Param Param;
 typedef struct SemaType SemaType;
 
 // Kind of a type resolved by the semantic analyzer (sema.c).
@@ -41,14 +42,17 @@ typedef enum {
     STYPE_DICT,         // Dict<K, V> (inner = K, value_type = V)
     STYPE_SET,          // Set<T> (inner = T)
     STYPE_ENUM,         // Named enum type (e.g. State)
-    STYPE_STRUCT        // Named struct/class type (e.g. Player)
+    STYPE_STRUCT,       // Named struct/class type (e.g. Player)
+    STYPE_FUNC          // Function type (e.g. op i32(i32))
 } SemaTypeKind;
 
 // Recursive resolved type (e.g. *i32 -> { STYPE_POINTER, inner: STYPE_I32 }).
 struct SemaType {
     SemaTypeKind kind;
-    SemaType *inner;
+    SemaType *inner;      // Inner type for *T/?T/!T/List/etc., or return type for STYPE_FUNC
     SemaType *value_type; // Second generic parameter for Dict<K, V>
+    SemaType **param_types; // Parameter types for STYPE_FUNC
+    size_t param_count;     // Parameter count for STYPE_FUNC
     const char *name;     // Type name for STYPE_ENUM / STYPE_STRUCT (points into source)
     size_t name_len;
 };
@@ -62,7 +66,8 @@ typedef enum {
     TYPE_GENERIC,   // List<String>, Map<String, i32>
     TYPE_POINTER,   // *T
     TYPE_OPTIONAL,  // ?T
-    TYPE_FALLIBLE   // !T
+    TYPE_FALLIBLE,  // !T
+    TYPE_FUNC       // op Ret(P1, P2)
 } TypeExprKind;
 
 struct TypeExpr {
@@ -77,6 +82,11 @@ struct TypeExpr {
             size_t arg_count;
         } generic;
         struct { TypeExpr *inner; } modifier; // used for *, ?, !
+        struct {
+            TypeExpr *return_type;
+            TypeExpr **param_types;
+            size_t param_count;
+        } func;
     } as;
 };
 
@@ -102,7 +112,8 @@ typedef enum {
     EXPR_MEMBER,    // State.Idle, p.name (member access / enum variant)
     EXPR_INDEX,     // list[i] (collection indexing)
     EXPR_GENERIC_NEW, // List<i32>(), Stack<String>(), Queue<i32>()
-    EXPR_INTERP     // "Score: {a + b}\n" (interpolated string)
+    EXPR_INTERP,    // "Score: {a + b}\n" (interpolated string)
+    EXPR_LAMBDA     // op i32(i32 n) { return n * 2 }
 } ExprKind;
 
 struct Expr {
@@ -149,6 +160,13 @@ struct Expr {
             Expr **parts;
             size_t part_count;
         } interp;
+        struct {
+            TypeExpr *return_type;
+            Param *params;
+            size_t param_count;
+            Stmt *body;
+            int lambda_id; // Assigned by codegen when lifting to a static C function
+        } lambda;
     } as;
 };
 
@@ -267,11 +285,11 @@ typedef struct {
     int col;
 } EnumDecl;
 
-typedef struct {
+struct Param {
     TypeExpr *type;
     Token name;
     Expr *default_value; // NULL if required parameter
-} Param;
+};
 
 typedef struct {
     TypeExpr *return_type;

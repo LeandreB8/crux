@@ -2,6 +2,8 @@
 
 #include <stdio.h>
 
+static void print_stmt(const Stmt *stmt, int indent);
+
 // Prints `indent` levels of spaces (2 spaces per level).
 static void print_indent(int indent) {
     for (int i = 0; i < indent; i++) {
@@ -47,6 +49,18 @@ static void print_type(const TypeExpr *type) {
         case TYPE_FALLIBLE:
             printf("!");
             print_type(type->as.modifier.inner);
+            break;
+        case TYPE_FUNC:
+            printf("op ");
+            print_type(type->as.func.return_type);
+            printf("(");
+            for (size_t i = 0; i < type->as.func.param_count; i++) {
+                if (i > 0) {
+                    printf(", ");
+                }
+                print_type(type->as.func.param_types[i]);
+            }
+            printf(")");
             break;
     }
 }
@@ -151,6 +165,12 @@ static void print_expr(const Expr *expr, int indent) {
             for (size_t i = 0; i < expr->as.interp.part_count; i++) {
                 print_expr(expr->as.interp.parts[i], indent + 1);
             }
+            break;
+        case EXPR_LAMBDA:
+            printf("Lambda op ");
+            print_type(expr->as.lambda.return_type);
+            printf("(%zu params)\n", expr->as.lambda.param_count);
+            print_stmt(expr->as.lambda.body, indent + 1);
             break;
     }
 }

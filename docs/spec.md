@@ -104,6 +104,12 @@ op i32 main(List<String> args) {
 }
 ```
 
+### Function Types, Lambdas & Generics
+
+* **Function type**: `op ReturnType(ParamType1, ParamType2)` (e.g. `op bool(i32)`).
+* **Lambda**: `op ReturnType(Type1 p1, ...) { ... }`. Top-level `op` functions can also be passed by name.
+* **User-defined generics**: `type Box<T> { ... }`, `op T max_val<T>(T a, T b) { ... }`, instantiated via monomorphization (`Box<i32>(42)`, `max_val<f64>(3.5, 1.2)`).
+
 ---
 
 ## 6. Control Flow

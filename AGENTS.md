@@ -32,7 +32,8 @@ Toujours respecter [docs/spec.md](docs/spec.md) :
 
 ## 3. Conventions de code du compilateur (C11)
 * Compiler avec `-std=c11 -Wall -Wextra -Werror -g` (zéro warning toléré).
-* Utiliser **uniquement des commentaires `//`** dans les fichiers `.c` et `.h` (jamais `/* ... */`).
+* Utiliser **uniquement des commentaires `//`** dans les fichiers `.c` et `.h` (jamais `/* ... */`), **en anglais**.
+* Tous les messages du compilateur (diagnostics, CLI, LSP) et la documentation (`README.md`, `docs/`) sont **en anglais** (les échanges dans le chat restent en français).
 * Mettre un commentaire `//` clair au-dessus de chaque fonction expliquant son rôle, et commenter les points techniques non évidents.
-* Mettre à jour `docs/roadmap.md` et `docs/spec.md` dès qu'un jalon est terminé ou qu'une règle évolue.
+* **Toujours mettre à jour la documentation** dès qu'une fonctionnalité ou syntaxe est ajoutée ou modifiée : `docs/roadmap.md`, `docs/spec.md`, `docs/guide.md`, `README.md` (si pertinent), et la coloration/LSP dans `editors/vscode/` / `src/lsp.c`.
 * Ajouter au moins un test dans `tests/` pour chaque fonctionnalité implémentée.

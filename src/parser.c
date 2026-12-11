@@ -168,6 +168,7 @@ static TypeExpr *parse_type(Parser *p);
 static Expr *parse_expr(Parser *p);
 static Stmt *parse_stmt(Parser *p);
 static Stmt *parse_block(Parser *p);
+static void parse_param_list(Parser *p, Param **out_params, size_t *out_count);
 static Token *tokenize_all(const char *filename, const char *source, size_t *out_count, bool *had_error);
 
 // =========================================================================
@@ -177,6 +178,44 @@ static Token *tokenize_all(const char *filename, const char *source, size_t *out
 // Parses a type expression (prefix modifiers *, ?, ! followed by name/generic).
 static TypeExpr *parse_type(Parser *p) {
     Token tok = peek(p);
+
+    // Function type: `op ReturnType(ParamType1, ParamType2)`
+    if (tok.kind == TOKEN_OP) {
+        advance(p);
+        TypeExpr *ret = parse_type(p);
+        expect(p, TOKEN_LPAREN, "expected '(' in function type");
+        TypeExpr **ptypes = NULL;
+        size_t pcount = 0;
+        size_t pcap = 0;
+        if (!check(p, TOKEN_RPAREN)) {
+            for (;;) {
+                if (pcount == pcap) {
+                    pcap = (pcap == 0) ? 4 : pcap * 2;
+                    ptypes = (TypeExpr **)realloc(ptypes, pcap * sizeof(TypeExpr *));
+                }
+                ptypes[pcount++] = parse_type(p);
+                if (!match(p, TOKEN_COMMA)) {
+                    break;
+                }
+            }
+        }
+        expect(p, TOKEN_RPAREN, "expected ')' after function parameter types");
+
+        TypeExpr *node = (TypeExpr *)arena_alloc(p->arena, sizeof(TypeExpr));
+        node->kind = TYPE_FUNC;
+        node->line = tok.line;
+        node->col = tok.col;
+        node->as.func.return_type = ret;
+        node->as.func.param_count = pcount;
+        if (pcount > 0) {
+            node->as.func.param_types = (TypeExpr **)arena_alloc(p->arena, pcount * sizeof(TypeExpr *));
+            memcpy(node->as.func.param_types, ptypes, pcount * sizeof(TypeExpr *));
+        } else {
+            node->as.func.param_types = NULL;
+        }
+        free(ptypes);
+        return node;
+    }
 
     // Prefix modifiers attached to the type: *T, ?T, !T
     if (tok.kind == TOKEN_STAR || tok.kind == TOKEN_QUESTION || tok.kind == TOKEN_BANG) {
@@ -508,6 +547,25 @@ static Expr *parse_primary(Parser *p) {
         Expr *e = new_expr(p, EXPR_CAST, tok);
         e->as.cast.target_type = target;
         e->as.cast.expr = inner;
+        return e;
+    }
+
+    // Anonymous function (lambda): `op ReturnType(Type p1, ...) { ... }`
+    if (tok.kind == TOKEN_OP) {
+        advance(p);
+        TypeExpr *ret = parse_type(p);
+        Param *params = NULL;
+        size_t param_count = 0;
+        parse_param_list(p, &params, &param_count);
+        skip_newlines(p);
+        Stmt *body = parse_block(p);
+
+        Expr *e = new_expr(p, EXPR_LAMBDA, tok);
+        e->as.lambda.return_type = ret;
+        e->as.lambda.params = params;
+        e->as.lambda.param_count = param_count;
+        e->as.lambda.body = body;
+        e->as.lambda.lambda_id = -1;
         return e;
     }
 

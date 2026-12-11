@@ -223,7 +223,7 @@
         },
         {
           "name": "support.function.introspection.crux",
-          "match": "(?<=\\.)(type_name|field_count|fields|methods|to_s|push|pop|peek|clear|is_empty|set|get|has|add|remove|read|write|exists)(?=\\s*\\()"
+          "match": "(?<=\\.)(type_name|field_count|fields|methods|to_s|push|pop|peek|reserve|clear|is_empty|set|get|has|add|remove|read|write|exists|contains|starts_with|ends_with|trim|split|parse_i32|parse_f64)(?=\\s*\\()"
         },
         {
           "name": "variable.other.property.builtin.crux",
@@ -231,7 +231,7 @@
         },
         {
           "name": "entity.name.function.crux",
-          "match": "\\b[a-z_][a-zA-Z0-9_]*(?=\\s*\\()"
+          "match": "\\b[a-z_][a-zA-Z0-9_]*(?=\\s*(?:<[^>]+>\\s*)?\\()"
         }
       ]
     },

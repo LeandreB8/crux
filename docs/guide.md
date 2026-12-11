@@ -249,6 +249,60 @@ op i32 main(List<String> args) {
 }
 ```
 
+### Function Types & Lambdas (`op Ret(P1, P2)`)
+
+Functions are first-class values in Crux. A function type uses the prefix keyword `op` followed by the return type and parameter types:
+
+```crux
+op i32 apply(op i32(i32) f, i32 x) {
+    return f(x)
+}
+
+op i32 square(i32 n) {
+    return n * n
+}
+
+op i32 main(List<String> args) {
+    var op i32(i32) triple = op i32(i32 n) { return n * 3 }
+    print("{apply(triple, 7)}\n")                       // 21
+    print("{apply(op i32(i32 n) { return n + 1 }, 9)}\n") // 10
+    print("{apply(square, 6)}\n")                       // 36
+    return 0
+}
+```
+
+### User-Defined Generics (`<T, ...>`)
+
+Both `type` and `op` declarations support generic type parameters, compiled via **monomorphization** (zero runtime overhead):
+
+```crux
+type Box<T> {
+    +var T value
+
+    Box(T value) {
+        self.value = value
+    }
+
+    +op T get() {
+        return self.value
+    }
+}
+
+op T max_val<T>(T a, T b) {
+    if (a > b) {
+        return a
+    }
+    return b
+}
+
+op i32 main(List<String> args) {
+    var Box<i32> b = Box<i32>(42)
+    var f64 m = max_val<f64>(3.5, 1.2)
+    print("{b.get()} {m}\n")
+    return 0
+}
+```
+
 ---
 
 ## 7. Pointers, Null-Safety & Error Handling

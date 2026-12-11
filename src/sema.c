@@ -135,15 +135,30 @@ static bool is_hashable_type(const SemaType *type) {
            (type->kind >= STYPE_I8 && type->kind <= STYPE_U64);
 }
 
+// Allocates a SemaType representing a function type `op Ret(P1, P2)`.
+static SemaType *make_func_type(Arena *arena, SemaType *ret,
+                                SemaType **params, size_t param_count) {
+    SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
+    memset(t, 0, sizeof(SemaType));
+    t->kind = STYPE_FUNC;
+    t->inner = ret;
+    t->param_count = param_count;
+    if (param_count > 0 && params != NULL) {
+        t->param_types = (SemaType **)arena_alloc(arena, param_count * sizeof(SemaType *));
+        memcpy(t->param_types, params, param_count * sizeof(SemaType *));
+    }
+    return t;
+}
+
 // Writes the human-readable name of a SemaType (recursively for *T, ?T, !T) into `buf`.
 void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
     if (type == NULL) {
-        snprintf(buf, buf_size, "<erreur>");
+        snprintf(buf, buf_size, "<error>");
         return;
     }
 
     switch (type->kind) {
-        case STYPE_ERROR:         snprintf(buf, buf_size, "<erreur>"); break;
+        case STYPE_ERROR:         snprintf(buf, buf_size, "<error>"); break;
         case STYPE_VOID:          snprintf(buf, buf_size, "void"); break;
         case STYPE_BOOL:          snprintf(buf, buf_size, "bool"); break;
         case STYPE_CHAR:          snprintf(buf, buf_size, "char"); break;
@@ -158,8 +173,8 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
         case STYPE_F32:           snprintf(buf, buf_size, "f32"); break;
         case STYPE_F64:           snprintf(buf, buf_size, "f64"); break;
         case STYPE_STRING:        snprintf(buf, buf_size, "String"); break;
-        case STYPE_INT_UNTYPED:   snprintf(buf, buf_size, "entier"); break;
-        case STYPE_FLOAT_UNTYPED: snprintf(buf, buf_size, "flottant"); break;
+        case STYPE_INT_UNTYPED:   snprintf(buf, buf_size, "int"); break;
+        case STYPE_FLOAT_UNTYPED: snprintf(buf, buf_size, "float"); break;
         case STYPE_NONE:          snprintf(buf, buf_size, "none"); break;
         case STYPE_ERROR_VAL:     snprintf(buf, buf_size, "Error"); break;
         case STYPE_POINTER: {
@@ -215,6 +230,23 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
         case STYPE_STRUCT:
             snprintf(buf, buf_size, "%.*s", (int)type->name_len, type->name);
             break;
+        case STYPE_FUNC: {
+            char ret_buf[64];
+            sema_type_format(type->inner, ret_buf, sizeof(ret_buf));
+            int n = snprintf(buf, buf_size, "op %s(", ret_buf);
+            for (size_t i = 0; i < type->param_count && n > 0 && (size_t)n < buf_size; i++) {
+                if (i > 0) {
+                    n += snprintf(buf + n, buf_size - (size_t)n, ", ");
+                }
+                char pbuf[64];
+                sema_type_format(type->param_types[i], pbuf, sizeof(pbuf));
+                n += snprintf(buf + n, buf_size - (size_t)n, "%s", pbuf);
+            }
+            if (n > 0 && (size_t)n < buf_size) {
+                snprintf(buf + n, buf_size - (size_t)n, ")");
+            }
+            break;
+        }
     }
 }
 
@@ -254,6 +286,17 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
     }
     if (a->kind == STYPE_DICT) {
         return types_equal(a->inner, b->inner) && types_equal(a->value_type, b->value_type);
+    }
+    if (a->kind == STYPE_FUNC) {
+        if (!types_equal(a->inner, b->inner) || a->param_count != b->param_count) {
+            return false;
+        }
+        for (size_t i = 0; i < a->param_count; i++) {
+            if (!types_equal(a->param_types[i], b->param_types[i])) {
+                return false;
+            }
+        }
+        return true;
     }
     if (a->kind == STYPE_ENUM || a->kind == STYPE_STRUCT) {
         return a->name_len == b->name_len && memcmp(a->name, b->name, a->name_len) == 0;
@@ -697,6 +740,19 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
         return make_wrapped_type(s->arena, STYPE_FALLIBLE, inner);
     }
 
+    if (type->kind == TYPE_FUNC) {
+        SemaType *ret = resolve_type(s, type->as.func.return_type);
+        size_t n = type->as.func.param_count;
+        SemaType **ptypes = NULL;
+        if (n > 0) {
+            ptypes = (SemaType **)arena_alloc(s->arena, n * sizeof(SemaType *));
+            for (size_t i = 0; i < n; i++) {
+                ptypes[i] = resolve_type(s, type->as.func.param_types[i]);
+            }
+        }
+        return make_func_type(s->arena, ret, ptypes, n);
+    }
+
     if (type->kind == TYPE_SIMPLE) {
         Token name = type->as.simple.name;
         switch (name.kind) {
@@ -786,6 +842,7 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
 // =========================================================================
 
 static SemaType *check_expr(Sema *s, Expr *expr);
+static void check_stmt(Sema *s, Stmt *stmt);
 
 // Returns the number of required parameters (without a default value).
 static size_t count_required_params(const Param *params, size_t count) {
@@ -1322,12 +1379,69 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         return resolve_type(s, m->op.return_type);
     }
 
-    if (callee == NULL || callee->kind != EXPR_IDENT) {
+    if (callee == NULL) {
         sema_error(s, expr->line, expr->col, "invalid function call");
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
+    // Indirect call on a function-typed expression (e.g. `(op i32(i32 n){...})(5)`).
+    if (callee->kind != EXPR_IDENT) {
+        SemaType *ft = check_expr(s, callee);
+        if (is_error_type(ft)) {
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        if (ft->kind != STYPE_FUNC) {
+            sema_error(s, expr->line, expr->col, "expression is not callable");
+            return make_simple_type(s->arena, STYPE_ERROR);
+        }
+        if (expr->as.call.arg_count != ft->param_count) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "function value expects %zu argument(s), got %zu",
+                     ft->param_count, expr->as.call.arg_count);
+            sema_error(s, expr->line, expr->col, buf);
+            return ft->inner;
+        }
+        for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+            SemaType *actual = check_expr(s, expr->as.call.args[i]);
+            if (!types_compatible(s, ft->param_types[i], actual)) {
+                char exp_s[64], act_s[64], buf[512];
+                sema_type_format(ft->param_types[i], exp_s, sizeof(exp_s));
+                sema_type_format(actual, act_s, sizeof(act_s));
+                snprintf(buf, sizeof(buf), "argument %zu: expected '%s', found '%s'",
+                         i + 1, exp_s, act_s);
+                sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
+            }
+        }
+        return ft->inner;
+    }
+
     Token name = callee->as.literal.token;
+
+    // Local variable / parameter holding a function pointer (`var op i32(i32) f = ...; f(5)`).
+    VarSymbol *fn_var = find_var(s, name.start, name.length);
+    if (fn_var != NULL && fn_var->type != NULL && fn_var->type->kind == STYPE_FUNC) {
+        SemaType *ft = fn_var->type;
+        callee->resolved_type = ft;
+        if (expr->as.call.arg_count != ft->param_count) {
+            char buf[256];
+            snprintf(buf, sizeof(buf), "function '%.*s' expects %zu argument(s), got %zu",
+                     (int)name.length, name.start, ft->param_count, expr->as.call.arg_count);
+            sema_error(s, expr->line, expr->col, buf);
+            return ft->inner;
+        }
+        for (size_t i = 0; i < expr->as.call.arg_count; i++) {
+            SemaType *actual = check_expr(s, expr->as.call.args[i]);
+            if (!types_compatible(s, ft->param_types[i], actual)) {
+                char exp_s[64], act_s[64], buf[512];
+                sema_type_format(ft->param_types[i], exp_s, sizeof(exp_s));
+                sema_type_format(actual, act_s, sizeof(act_s));
+                snprintf(buf, sizeof(buf), "argument %zu to '%.*s': expected '%s', found '%s'",
+                         i + 1, (int)name.length, name.start, exp_s, act_s);
+                sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
+            }
+        }
+        return ft->inner;
+    }
 
     // Built-in `print(...)` function
     if (slice_eq_cstr(name.start, name.length, "print")) {
@@ -1355,7 +1469,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     // Built-in `input()` function: reads a line from stdin -> `!String`
     if (slice_eq_cstr(name.start, name.length, "input")) {
         if (expr->as.call.arg_count != 0) {
-            sema_error(s, expr->line, expr->col, "input() ne prend aucun argument");
+            sema_error(s, expr->line, expr->col, "input() takes no arguments");
         }
         return make_wrapped_type(s->arena, STYPE_FALLIBLE,
                                  make_simple_type(s->arena, STYPE_STRING));
@@ -1617,14 +1731,21 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
         case EXPR_IDENT: {
             Token tok = expr->as.literal.token;
             VarSymbol *var = find_var(s, tok.start, tok.length);
-            if (var == NULL) {
-                char buf[256], hint_buf[128];
-                snprintf(buf, sizeof(buf), "undefined variable '%.*s'",
-                         (int)tok.length, tok.start);
-                const char *hint = suggest_var(s, tok.start, tok.length, hint_buf, sizeof(hint_buf));
-                sema_error_help(s, tok.line, tok.col, (int)tok.length, buf, hint);
-            } else {
+            if (var != NULL) {
                 result = var->type;
+            } else {
+                // Allow passing a top-level `op` function by name as a function value.
+                OpSymbol *op = find_op(s, tok.start, tok.length);
+                if (op != NULL) {
+                    result = make_func_type(s->arena, op->return_type,
+                                            op->param_types, op->param_count);
+                } else {
+                    char buf[256], hint_buf[128];
+                    snprintf(buf, sizeof(buf), "undefined variable '%.*s'",
+                             (int)tok.length, tok.start);
+                    const char *hint = suggest_var(s, tok.start, tok.length, hint_buf, sizeof(hint_buf));
+                    sema_error_help(s, tok.line, tok.col, (int)tok.length, buf, hint);
+                }
             }
             break;
         }
@@ -1952,11 +2073,53 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     char p_s[64], buf[256];
                     sema_type_format(pt, p_s, sizeof(p_s));
                     snprintf(buf, sizeof(buf),
-                             "type '%s' non affichable dans une interpolation '{...}'", p_s);
+                             "type '%s' is not printable in '{...}' interpolation", p_s);
                     sema_error(s, part->line, part->col, buf);
                 }
             }
             result = make_simple_type(s->arena, STYPE_STRING);
+            break;
+        }
+
+        case EXPR_LAMBDA: {
+            SemaType *ret_t = resolve_type(s, expr->as.lambda.return_type);
+            size_t pc = expr->as.lambda.param_count;
+            SemaType **ptypes = NULL;
+            if (pc > 0) {
+                ptypes = (SemaType **)arena_alloc(s->arena, pc * sizeof(SemaType *));
+                for (size_t i = 0; i < pc; i++) {
+                    ptypes[i] = resolve_type(s, expr->as.lambda.params[i].type);
+                }
+            }
+            SemaType *saved_ret = s->current_return_type;
+            TypeDecl *saved_type = s->current_type;
+            SemaType *saved_ext = s->current_ext_self;
+            int saved_loop = s->loop_depth;
+            bool saved_ctor = s->in_ctor;
+            bool saved_static = s->in_static_method;
+
+            s->current_return_type = ret_t;
+            s->current_type = NULL;
+            s->current_ext_self = NULL;
+            s->loop_depth = 0;
+            s->in_ctor = false;
+            s->in_static_method = false;
+
+            push_scope(s);
+            for (size_t i = 0; i < pc; i++) {
+                declare_var(s, expr->as.lambda.params[i].name, ptypes[i], false);
+            }
+            check_stmt(s, expr->as.lambda.body);
+            pop_scope(s);
+
+            s->current_return_type = saved_ret;
+            s->current_type = saved_type;
+            s->current_ext_self = saved_ext;
+            s->loop_depth = saved_loop;
+            s->in_ctor = saved_ctor;
+            s->in_static_method = saved_static;
+
+            result = make_func_type(s->arena, ret_t, ptypes, pc);
             break;
         }
     }
