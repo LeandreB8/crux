@@ -410,6 +410,13 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
                 // Propriétés et méthodes communes (String, collections, types du fichier)
                 add_comp_item(&resp, &first, "len", 3, 10, "u64 (String / collection)");
                 add_comp_item(&resp, &first, "cstr", 4, 10, "*u8 (String C zéro copie)");
+                add_comp_item(&resp, &first, "contains", 8, 2, "String.contains(sub) -> bool");
+                add_comp_item(&resp, &first, "starts_with", 11, 2, "String.starts_with(prefix) -> bool");
+                add_comp_item(&resp, &first, "ends_with", 9, 2, "String.ends_with(suffix) -> bool");
+                add_comp_item(&resp, &first, "trim", 4, 2, "String.trim() -> String");
+                add_comp_item(&resp, &first, "split", 5, 2, "String.split(sep) -> List<String>");
+                add_comp_item(&resp, &first, "parse_i32", 9, 2, "String.parse_i32() -> !i32");
+                add_comp_item(&resp, &first, "parse_f64", 9, 2, "String.parse_f64() -> !f64");
                 add_comp_item(&resp, &first, "push", 4, 2, "List / Stack / Queue");
                 add_comp_item(&resp, &first, "pop", 3, 2, "List / Stack / Queue -> ?T");
                 add_comp_item(&resp, &first, "peek", 4, 2, "List / Stack / Queue -> ?T");
@@ -668,7 +675,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
         { "bool",       "type primitif bool",       "Booléen : `true` ou `false`." },
         { "char",       "type primitif char",       "Caractère ASCII / octet." },
         { "void",       "type primitif void",       "Absence de valeur de retour pour une fonction `op`." },
-        { "String",     "type natif String",        "Chaîne UTF-8 sécurisée (`{ data, len }`). Propriétés : `.len` (u64), `.cstr` (*u8)." },
+        { "String",     "type natif String",        "Chaîne UTF-8 sécurisée (`{ data, len }`). Propriétés : `.len`, `.cstr`. Méthodes : `.is_empty()`, `.contains()`, `.starts_with()`, `.ends_with()`, `.trim()`, `.split()`, `.parse_i32()`, `.parse_f64()`." },
         { "List",       "collection List<T>",       "Tableau dynamique typé alloué dans l'arène active. Méthodes : `.push`, `.pop`, `.peek`, `.clear`, `.is_empty`, `.len`, `[i]`." },
         { "Dict",       "collection Dict<K, V>",    "Table de hachage générique clé → valeur. Méthodes : `.set`, `.get` (?V), `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
         { "Set",        "collection Set<T>",        "Ensemble générique de valeurs uniques en O(1). Méthodes : `.add`, `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },

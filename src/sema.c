@@ -1038,6 +1038,61 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
 
+        // Méthodes natives sur String (disponibles sans import)
+        if (st != NULL && st->kind == STYPE_STRING) {
+            if (slice_eq_cstr(mname.start, mname.length, "is_empty")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "String.is_empty() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "contains") ||
+                slice_eq_cstr(mname.start, mname.length, "starts_with") ||
+                slice_eq_cstr(mname.start, mname.length, "ends_with")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col,
+                               "String.contains()/starts_with()/ends_with() attend exactement 1 argument String");
+                } else {
+                    SemaType *at = check_expr(s, expr->as.call.args[0]);
+                    if (!is_error_type(at) && at->kind != STYPE_STRING) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "argument de type String attendu");
+                    }
+                }
+                return make_simple_type(s->arena, STYPE_BOOL);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "trim")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "String.trim() ne prend aucun argument");
+                }
+                return make_simple_type(s->arena, STYPE_STRING);
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "split")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col, "String.split() attend exactement 1 argument String");
+                } else {
+                    SemaType *at = check_expr(s, expr->as.call.args[0]);
+                    if (!is_error_type(at) && at->kind != STYPE_STRING) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "séparateur de type String attendu pour String.split()");
+                    }
+                }
+                return make_wrapped_type(s->arena, STYPE_LIST, make_simple_type(s->arena, STYPE_STRING));
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "parse_i32")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "String.parse_i32() ne prend aucun argument");
+                }
+                return make_wrapped_type(s->arena, STYPE_FALLIBLE, make_simple_type(s->arena, STYPE_I32));
+            }
+            if (slice_eq_cstr(mname.start, mname.length, "parse_f64")) {
+                if (expr->as.call.arg_count != 0) {
+                    sema_error(s, expr->line, expr->col, "String.parse_f64() ne prend aucun argument");
+                }
+                return make_wrapped_type(s->arena, STYPE_FALLIBLE, make_simple_type(s->arena, STYPE_F64));
+            }
+        }
+
         if (st == NULL || st->kind != STYPE_STRUCT) {
             // Vérifie s'il existe une méthode d'extension (`extend i32`, `extend String`, etc.)
             MethodDecl *em = find_extend_method(s, obj_type, mname.start, mname.length);

@@ -780,6 +780,152 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("}\n\n", out);
 }
 
+// Émet les méthodes natives de String (is_empty, contains, starts_with, ends_with,
+// trim, split, parse_i32, parse_f64) et les helpers système de std/os.
+static void emit_string_and_os_helpers(FILE *out) {
+    fputs("// Méthodes natives de String\n", out);
+    fputs("static inline bool crx_str_is_empty(CrxString s) {\n", out);
+    fputs("    return s.len == 0;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline bool crx_str_starts_with(CrxString s, CrxString prefix) {\n", out);
+    fputs("    return s.len >= prefix.len && memcmp(s.data, prefix.data, (size_t)prefix.len) == 0;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline bool crx_str_ends_with(CrxString s, CrxString suffix) {\n", out);
+    fputs("    return s.len >= suffix.len && memcmp(s.data + (s.len - suffix.len), suffix.data, (size_t)suffix.len) == 0;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline bool crx_str_contains(CrxString s, CrxString sub) {\n", out);
+    fputs("    if (sub.len == 0) return true;\n", out);
+    fputs("    if (sub.len > s.len) return false;\n", out);
+    fputs("    for (uint64_t i = 0; i <= s.len - sub.len; i++) {\n", out);
+    fputs("        if (memcmp(s.data + i, sub.data, (size_t)sub.len) == 0) return true;\n", out);
+    fputs("    }\n", out);
+    fputs("    return false;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxString crx_str_trim(CrxArena *a, CrxString s) {\n", out);
+    fputs("    uint64_t start = 0;\n", out);
+    fputs("    uint64_t end = s.len;\n", out);
+    fputs("    while (start < end && (s.data[start] == ' ' || s.data[start] == '\\t' || s.data[start] == '\\r' || s.data[start] == '\\n')) start++;\n", out);
+    fputs("    while (end > start && (s.data[end - 1] == ' ' || s.data[end - 1] == '\\t' || s.data[end - 1] == '\\r' || s.data[end - 1] == '\\n')) end--;\n", out);
+    fputs("    size_t len = (end > start) ? (size_t)(end - start) : 0u;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(a, len + 1u);\n", out);
+    fputs("    if (len > 0) memcpy(buf, s.data + start, len);\n", out);
+    fputs("    buf[len] = '\\0';\n", out);
+    fputs("    CrxString r = { buf, (uint64_t)len };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxList_String crx_str_split(CrxArena *a, CrxString s, CrxString sep) {\n", out);
+    fputs("    CrxList_String res = crx_list_String_new();\n", out);
+    fputs("    if (sep.len == 0) {\n", out);
+    fputs("        for (uint64_t i = 0; i < s.len; i++) {\n", out);
+    fputs("            char *buf = (char *)crx_arena_alloc(a, 2u);\n", out);
+    fputs("            buf[0] = s.data[i]; buf[1] = '\\0';\n", out);
+    fputs("            CrxString part = { buf, 1 };\n", out);
+    fputs("            crx_list_String_push(&res, part);\n", out);
+    fputs("        }\n", out);
+    fputs("        return res;\n", out);
+    fputs("    }\n", out);
+    fputs("    uint64_t start = 0;\n", out);
+    fputs("    uint64_t i = 0;\n", out);
+    fputs("    while (i + sep.len <= s.len) {\n", out);
+    fputs("        if (memcmp(s.data + i, sep.data, (size_t)sep.len) == 0) {\n", out);
+    fputs("            uint64_t len = i - start;\n", out);
+    fputs("            char *buf = (char *)crx_arena_alloc(a, (size_t)len + 1u);\n", out);
+    fputs("            if (len > 0) memcpy(buf, s.data + start, (size_t)len);\n", out);
+    fputs("            buf[len] = '\\0';\n", out);
+    fputs("            CrxString part = { buf, len };\n", out);
+    fputs("            crx_list_String_push(&res, part);\n", out);
+    fputs("            i += sep.len;\n", out);
+    fputs("            start = i;\n", out);
+    fputs("        } else {\n", out);
+    fputs("            i++;\n", out);
+    fputs("        }\n", out);
+    fputs("    }\n", out);
+    fputs("    uint64_t tail = s.len - start;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(a, (size_t)tail + 1u);\n", out);
+    fputs("    if (tail > 0) memcpy(buf, s.data + start, (size_t)tail);\n", out);
+    fputs("    buf[tail] = '\\0';\n", out);
+    fputs("    CrxString last = { buf, tail };\n", out);
+    fputs("    crx_list_String_push(&res, last);\n", out);
+    fputs("    return res;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxRes_i32 crx_str_parse_i32(CrxString s) {\n", out);
+    fputs("    if (s.len == 0 || s.len >= 64) {\n", out);
+    fputs("        return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
+    fputs("    }\n", out);
+    fputs("    char tmp[64];\n", out);
+    fputs("    memcpy(tmp, s.data, (size_t)s.len);\n", out);
+    fputs("    tmp[s.len] = '\\0';\n", out);
+    fputs("    errno = 0;\n", out);
+    fputs("    char *endp = NULL;\n", out);
+    fputs("    long v = strtol(tmp, &endp, 10);\n", out);
+    fputs("    if (errno == ERANGE || endp != tmp + s.len || v < INT32_MIN || v > INT32_MAX) {\n", out);
+    fputs("        return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
+    fputs("    }\n", out);
+    fputs("    return (CrxRes_i32){ .ok = true, .value = (int32_t)v, .err = { \"\", 0 } };\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline CrxRes_f64 crx_str_parse_f64(CrxString s) {\n", out);
+    fputs("    if (s.len == 0 || s.len >= 128) {\n", out);
+    fputs("        return (CrxRes_f64){ .ok = false, .err = crx_str_lit(\"flottant f64 invalide\", 21) };\n", out);
+    fputs("    }\n", out);
+    fputs("    char tmp[128];\n", out);
+    fputs("    memcpy(tmp, s.data, (size_t)s.len);\n", out);
+    fputs("    tmp[s.len] = '\\0';\n", out);
+    fputs("    errno = 0;\n", out);
+    fputs("    char *endp = NULL;\n", out);
+    fputs("    double v = strtod(tmp, &endp);\n", out);
+    fputs("    if (errno == ERANGE || endp != tmp + s.len) {\n", out);
+    fputs("        return (CrxRes_f64){ .ok = false, .err = crx_str_lit(\"flottant f64 invalide\", 21) };\n", out);
+    fputs("    }\n", out);
+    fputs("    return (CrxRes_f64){ .ok = true, .value = v, .err = { \"\", 0 } };\n", out);
+    fputs("}\n\n", out);
+
+    // Helpers système POSIX (utilisés par std/os via extern "C")
+    fputs("CrxOpt_String crx_os_env(CrxString name) {\n", out);
+    fputs("    char *key = (char *)malloc((size_t)name.len + 1u);\n", out);
+    fputs("    memcpy(key, name.data, (size_t)name.len);\n", out);
+    fputs("    key[name.len] = '\\0';\n", out);
+    fputs("    const char *val = getenv(key);\n", out);
+    fputs("    free(key);\n", out);
+    fputs("    if (val == NULL) return (CrxOpt_String){ .has_value = false };\n", out);
+    fputs("    CrxString s = { val, (uint64_t)strlen(val) };\n", out);
+    fputs("    return (CrxOpt_String){ .has_value = true, .value = s };\n", out);
+    fputs("}\n\n", out);
+
+    fputs("void crx_os_exit(int32_t code) {\n", out);
+    fputs("    exit((int)code);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("CrxString crx_os_cwd(void) {\n", out);
+    fputs("    char tmp[4096];\n", out);
+    fputs("    if (getcwd(tmp, sizeof(tmp)) == NULL) {\n", out);
+    fputs("        return crx_str_lit(\"\", 0);\n", out);
+    fputs("    }\n", out);
+    fputs("    size_t len = strlen(tmp);\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(_crx_active_arena, len + 1u);\n", out);
+    fputs("    memcpy(buf, tmp, len + 1u);\n", out);
+    fputs("    CrxString r = { buf, (uint64_t)len };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("int32_t crx_os_exec(CrxString cmd) {\n", out);
+    fputs("    char *c = (char *)malloc((size_t)cmd.len + 1u);\n", out);
+    fputs("    memcpy(c, cmd.data, (size_t)cmd.len);\n", out);
+    fputs("    c[cmd.len] = '\\0';\n", out);
+    fputs("    int st = system(c);\n", out);
+    fputs("    free(c);\n", out);
+    fputs("    if (st == -1) return -1;\n", out);
+    fputs("    if (WIFEXITED(st)) return (int32_t)WEXITSTATUS(st);\n", out);
+    fputs("    return -1;\n", out);
+    fputs("}\n\n", out);
+}
+
 // Émet les définitions C11 des types optionnels `CrxOpt_<T>` et de leurs helpers `crx_unwrap_*`.
 static void emit_optional_helpers(FILE *out) {
     static const struct {
@@ -1325,6 +1471,51 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     }
                     fputs(")", cg->out);
                     break;
+                }
+                // Appels natifs sur String (disponibles sans import)
+                if (st != NULL && st->kind == STYPE_STRING) {
+                    if (slice_eq_cstr(mname.start, mname.length, "is_empty")) {
+                        fputs("crx_str_is_empty(", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(")", cg->out);
+                        break;
+                    }
+                    if (slice_eq_cstr(mname.start, mname.length, "contains") ||
+                        slice_eq_cstr(mname.start, mname.length, "starts_with") ||
+                        slice_eq_cstr(mname.start, mname.length, "ends_with")) {
+                        fprintf(cg->out, "crx_str_%.*s(", (int)mname.length, mname.start);
+                        emit_expr(cg, obj);
+                        fputs(", ", cg->out);
+                        emit_expr(cg, expr->as.call.args[0]);
+                        fputs(")", cg->out);
+                        break;
+                    }
+                    if (slice_eq_cstr(mname.start, mname.length, "trim")) {
+                        fputs("crx_str_trim(_crx_active_arena, ", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(")", cg->out);
+                        break;
+                    }
+                    if (slice_eq_cstr(mname.start, mname.length, "split")) {
+                        fputs("crx_str_split(_crx_active_arena, ", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(", ", cg->out);
+                        emit_expr(cg, expr->as.call.args[0]);
+                        fputs(")", cg->out);
+                        break;
+                    }
+                    if (slice_eq_cstr(mname.start, mname.length, "parse_i32")) {
+                        fputs("crx_str_parse_i32(", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(")", cg->out);
+                        break;
+                    }
+                    if (slice_eq_cstr(mname.start, mname.length, "parse_f64")) {
+                        fputs("crx_str_parse_f64(", cg->out);
+                        emit_expr(cg, obj);
+                        fputs(")", cg->out);
+                        break;
+                    }
                 }
                 if (st != NULL && st->kind == STYPE_STRUCT) {
                     const TypeDecl *td = cg_find_type(cg, st->name, st->name_len);
@@ -2748,20 +2939,25 @@ bool codegen_emit_c(const Program *program, FILE *out) {
 
     fputs("// Code C11 généré automatiquement par le compilateur Crux\n", out);
     fputs("#define _POSIX_C_SOURCE 200809L\n", out);
+    fputs("#include <errno.h>\n", out);
     fputs("#include <inttypes.h>\n", out);
+    fputs("#include <limits.h>\n", out);
     fputs("#include <stdbool.h>\n", out);
     fputs("#include <stddef.h>\n", out);
     fputs("#include <stdint.h>\n", out);
     fputs("#include <stdio.h>\n", out);
     fputs("#include <stdlib.h>\n", out);
     fputs("#include <string.h>\n", out);
-    fputs("#include <time.h>\n\n", out);
+    fputs("#include <sys/wait.h>\n", out);
+    fputs("#include <time.h>\n", out);
+    fputs("#include <unistd.h>\n\n", out);
 
     emit_runtime_helpers(out);
     emit_optional_helpers(out);
     emit_enum_decls(out, program);
     emit_type_decls(&cg);
     emit_collection_decls(&cg);
+    emit_string_and_os_helpers(out);
     emit_hash_collection_decls(&cg);
 
     // 1. Prototypes des constructeurs, méthodes et fonctions (hors main)

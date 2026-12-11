@@ -1533,4 +1533,60 @@ if [[ "$run_rng" != "true,true,true,true" ]]; then
 fi
 echo "PASS: std/random (Rng xorshift64, range, next_f64, déduplication import std/time)"
 
+# 68. Phase 6.6 : Méthodes natives sur String (sans import)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    mem {
+        var String empty = ""
+        var String raw = "  Crux-Lang  \n"
+        var String t = raw.trim()
+        var bool c1 = t.contains("Crux")
+        var bool c2 = t.contains("Rust")
+        var bool sw = t.starts_with("Crux")
+        var bool ew = t.ends_with("Lang")
+        var List<String> parts = "a,b,c".split(",")
+        var i32 n = "42".parse_i32() catch err { return 1 }
+        var bool bad_caught = false
+        var i32 bad = "abc".parse_i32() catch err {
+            bad_caught = true
+        }
+        var f64 f = "3.5".parse_f64() catch err { return 1 }
+        print("{empty.is_empty()},{t.is_empty()}|{t}|{c1},{c2},{sw},{ew}|{parts.len}:{parts[0]}-{parts[1]}-{parts[2]}|{n},{bad_caught},{bad},{f}\n")
+    }
+    return 0
+}
+EOF
+run_str=$(./crux run "$tmp_file")
+if [[ "$run_str" != "true,false|Crux-Lang|true,false,true,true|3:a-b-c|42,true,0,3.5" ]]; then
+    echo "FAIL: méthodes natives String attendu 'true,false|Crux-Lang|true,false,true,true|3:a-b-c|42,true,0,3.5', obtenu '$run_str'"
+    exit 1
+fi
+echo "PASS: méthodes natives sur String (is_empty, trim, contains, starts_with, ends_with, split, parse_i32, parse_f64)"
+
+# 69. Phase 6.7 : Bibliothèque standard `std/os` (`Os.env`, `Os.cwd`, `Os.exec`, `Os.exit`)
+cat > "$tmp_file" << 'EOF'
+import std/os
+
+op i32 main(List<String> args) {
+    mem {
+        var String val = Os.env("CRUX_TEST_VAR") else "absent"
+        var String miss = Os.env("CRUX_VAR_INEXISTANTE_999") else "absent"
+        var String dir = Os.cwd()
+        var bool is_abs = dir.starts_with("/")
+        var i32 ok_rc = Os.exec("true")
+        var i32 fail_rc = Os.exec("false")
+        print("{val}|{miss}|{is_abs}|{ok_rc},{fail_rc}\n")
+        Os.exit(0)
+        print("UNREACHABLE\n")
+    }
+    return 1
+}
+EOF
+run_os=$(CRUX_TEST_VAR="bonjour" ./crux run "$tmp_file")
+if [[ "$run_os" != "bonjour|absent|true|0,1" ]]; then
+    echo "FAIL: std/os attendu 'bonjour|absent|true|0,1', obtenu '$run_os'"
+    exit 1
+fi
+echo "PASS: std/os (env, cwd, exec, exit)"
+
 echo "=== Tous les tests sont passés ==="

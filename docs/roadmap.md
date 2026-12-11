@@ -51,8 +51,8 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] `std/math` : `PI`, `E`, `abs`, `min`, `max`, `clamp`, `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`
 - [x] `std/time` : `now_ms()`, `now_ns()`, `sleep_ms()`, `type Stopwatch`
 - [x] `std/random` : générateur `Rng` (xorshift64), `range(min, max)`, `next_f64()`
-- [ ] `std/str` : `extend String` (`is_empty`, `contains`, `starts_with`, `trim`, `split`, `parse_i32`)
-- [ ] `std/os` : `env()`, `exit()`, `cwd()`, `exec()`
+- [x] Méthodes natives sur `String` intégrées au langage (`is_empty`, `contains`, `starts_with`, `ends_with`, `trim`, `split`, `parse_i32`, `parse_f64`)
+- [x] `std/os` : `env()`, `exit()`, `cwd()`, `exec()`
 
 ## Phase 7 — v0.7 : Performances, Optimisations & Benchmarks (vitesse & mémoire)
 - [ ] Mode `--release` sur `crux build` / `crux run` (`-O3 -march=native -flto -DNDEBUG`, suppression des vérifications redondantes)

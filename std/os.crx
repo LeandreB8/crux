@@ -1,0 +1,27 @@
+// Bibliothèque standard Crux : std/os
+// Variables d'environnement, répertoire courant, sortie de processus et exécution de commandes.
+
+extern "C" {
+    op ?String crx_os_env(String name)
+    op void crx_os_exit(i32 code)
+    op String crx_os_cwd()
+    op i32 crx_os_exec(String cmd)
+}
+
+type Os {
+    +static op ?String env(String name) {
+        return crx_os_env(name)
+    }
+
+    +static op void exit(i32 code = 0) {
+        crx_os_exit(code)
+    }
+
+    +static op String cwd() {
+        return crx_os_cwd()
+    }
+
+    +static op i32 exec(String cmd) {
+        return crx_os_exec(cmd)
+    }
+}
