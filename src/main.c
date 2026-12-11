@@ -439,6 +439,9 @@ static int run_build_or_run_command(const char *path, bool run_after,
     for (int i = 0; i < extra_argc && pos > 0 && (size_t)pos < sizeof(cmd) - 2; i++) {
         pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " \"%s\"", extra_argv[i]);
     }
+    if (pos > 0 && (size_t)pos < sizeof(cmd) - 5) {
+        pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " -lm");
+    }
     int gcc_status = system(cmd);
     remove(c_path);
 

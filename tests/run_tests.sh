@@ -1440,4 +1440,34 @@ if ./crux check "$tmp_file" >/dev/null 2>&1; then
 fi
 echo "PASS: résolution import std/<module> (succès et erreur module introuvable)"
 
+# 65. Phase 6.3 : Bibliothèque standard `std/math` (sans -lm manuel)
+cat > "$tmp_file" << 'EOF'
+import std/math
+
+op i32 main(List<String> args) {
+    var bool pi_ok = Math.PI > 3.14 && Math.PI < 3.15
+    var bool e_ok = Math.E > 2.71 && Math.E < 2.72
+    var f64 a = Math.abs(-4.5)
+    var f64 mn = Math.min(3.0, 7.0)
+    var f64 mx = Math.max(3.0, 7.0)
+    var f64 cl = Math.clamp(15.0, 0.0, 10.0)
+    var f64 sq = Math.sqrt(81.0)
+    var f64 pw = Math.pow(2.0, 8.0)
+    var f64 s0 = Math.sin(0.0)
+    var f64 c0 = Math.cos(0.0)
+    var f64 fl = Math.floor(3.9)
+    var f64 ce = Math.ceil(3.1)
+    var i32 ai = Math.abs_i32(-12)
+    var i32 ci = Math.clamp_i32(-5, 0, 100)
+    print("{pi_ok},{e_ok}|{a},{mn},{mx},{cl}|{sq},{pw},{s0},{c0},{fl},{ce}|{ai},{ci}\n")
+    return 0
+}
+EOF
+run_math=$(./crux run "$tmp_file")
+if [[ "$run_math" != "true,true|4.5,3,7,10|9,256,0,1,3,4|12,0" ]]; then
+    echo "FAIL: std/math attendu 'true,true|4.5,3,7,10|9,256,0,1,3,4|12,0', obtenu '$run_math'"
+    exit 1
+fi
+echo "PASS: std/math (PI, E, abs, min, max, clamp, sqrt, pow, sin, cos, floor, ceil)"
+
 echo "=== Tous les tests sont passés ==="
