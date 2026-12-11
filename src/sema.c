@@ -6,7 +6,7 @@
 #include <string.h>
 
 // =========================================================================
-// Structures internes : Table des symboles (variables & fonctions `op`)
+// Internal structures: Symbol table (variables & `op` functions)
 // =========================================================================
 
 // Represents a variable or parameter in a lexical scope.
@@ -21,7 +21,7 @@ typedef struct {
     bool is_local;
 } VarSymbol;
 
-// Portée lexicale (un bloc `{ ... }`), chaînée vers sa portée parente.
+// Lexical scope (a `{ ... }` block), linked to its parent scope.
 typedef struct Scope {
     struct Scope *parent;
     VarSymbol *vars;
@@ -29,7 +29,7 @@ typedef struct Scope {
     size_t capacity;
 } Scope;
 
-// Représente la signature d'une fonction `op` enregistrée en Passe 1.
+// Represents the signature of an `op` function registered in Pass 1.
 typedef struct {
     const char *name;
     size_t length;
@@ -39,7 +39,7 @@ typedef struct {
     size_t min_param_count;
 } OpSymbol;
 
-// État global de l'analyseur sémantique pendant la vérification d'un fichier.
+// Global state of the semantic analyzer while checking a file.
 typedef struct {
     const char *filename;
     Arena *arena;
@@ -61,19 +61,19 @@ typedef struct {
     size_t op_capacity;
     Scope *current_scope;
     SemaType *current_return_type;
-    TypeDecl *current_type;    // Non-NULL dans une méthode ou un constructeur de ce `type`
-    SemaType *current_ext_self;// Non-NULL dans un `extend` sur primitif / String / enum
-    bool in_ctor;              // true dans un constructeur (autorise init de champs const)
-    bool in_static_method;     // true dans une méthode static (`self` interdit)
-    int loop_depth;         // > 0 si on est dans une boucle `for` (autorise break/continue)
+    TypeDecl *current_type;    // Non-NULL inside a method or constructor of this `type`
+    SemaType *current_ext_self;// Non-NULL inside an `extend` on primitive / String / enum
+    bool in_ctor;              // true inside a constructor (allows initializing const fields)
+    bool in_static_method;     // true inside a static method (`self` forbidden)
+    int loop_depth;         // > 0 when inside a `for` loop (allows break/continue)
     bool had_error;
 } Sema;
 
 // =========================================================================
-// Construction, formatage et comparaison des SemaType récursifs
+// Construction, formatting, and comparison of recursive SemaTypes
 // =========================================================================
 
-// Alloue un SemaType simple (sans type interne) dans l'arène.
+// Allocates a simple SemaType (with no inner type) in the arena.
 static SemaType *make_simple_type(Arena *arena, SemaTypeKind kind) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = kind;
@@ -83,7 +83,7 @@ static SemaType *make_simple_type(Arena *arena, SemaTypeKind kind) {
     return t;
 }
 
-// Alloue un SemaType enveloppant un type interne (*T, ?T, !T) dans l'arène.
+// Allocates a SemaType wrapping an inner type (*T, ?T, !T) in the arena.
 static SemaType *make_wrapped_type(Arena *arena, SemaTypeKind kind, SemaType *inner) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = kind;
@@ -93,7 +93,7 @@ static SemaType *make_wrapped_type(Arena *arena, SemaTypeKind kind, SemaType *in
     return t;
 }
 
-// Alloue un SemaType représentant une énumération nommée (ex: State).
+// Allocates a SemaType representing a named enum (e.g., State).
 static SemaType *make_enum_type(Arena *arena, const char *name, size_t len) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = STYPE_ENUM;
@@ -103,7 +103,7 @@ static SemaType *make_enum_type(Arena *arena, const char *name, size_t len) {
     return t;
 }
 
-// Alloue un SemaType représentant un `type` utilisateur nommé (ex: Player).
+// Allocates a SemaType representing a named user `type` (e.g., Player).
 static SemaType *make_struct_type(Arena *arena, const char *name, size_t len) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = STYPE_STRUCT;
@@ -113,7 +113,7 @@ static SemaType *make_struct_type(Arena *arena, const char *name, size_t len) {
     return t;
 }
 
-// Alloue un SemaType représentant un `Dict<K, V>` dans l'arène.
+// Allocates a SemaType representing a `Dict<K, V>` in the arena.
 static SemaType *make_dict_type(Arena *arena, SemaType *key_type, SemaType *val_type) {
     SemaType *t = (SemaType *)arena_alloc(arena, sizeof(SemaType));
     t->kind = STYPE_DICT;
@@ -124,7 +124,7 @@ static SemaType *make_dict_type(Arena *arena, SemaType *key_type, SemaType *val_
     return t;
 }
 
-// Indique si `type` peut servir de clé dans `Dict<K, V>` ou d'élément dans `Set<T>`.
+// Returns whether `type` can be used as a `Dict<K, V>` key or `Set<T>` element.
 static bool is_hashable_type(const SemaType *type) {
     if (type == NULL) {
         return false;
@@ -134,7 +134,7 @@ static bool is_hashable_type(const SemaType *type) {
            (type->kind >= STYPE_I8 && type->kind <= STYPE_U64);
 }
 
-// Écrit le nom lisible d'un SemaType (y compris récursivement *T, ?T, !T) dans `buf`.
+// Writes the human-readable name of a SemaType (recursively for *T, ?T, !T) into `buf`.
 void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
     if (type == NULL) {
         snprintf(buf, buf_size, "<erreur>");
@@ -217,28 +217,28 @@ void sema_type_format(const SemaType *type, char *buf, size_t buf_size) {
     }
 }
 
-// Indique si `type` est un type d'erreur (sentinel).
+// Returns whether `type` is an error sentinel type.
 static bool is_error_type(const SemaType *type) {
     return type == NULL || type->kind == STYPE_ERROR;
 }
 
-// Indique si `type` est un type entier concret (i8..i64, u8..u64).
+// Returns whether `type` is a concrete integer type (i8..i64, u8..u64).
 static bool is_concrete_int(const SemaType *type) {
     return type != NULL && type->kind >= STYPE_I8 && type->kind <= STYPE_U64;
 }
 
-// Indique si `type` est un type flottant concret (f32 ou f64).
+// Returns whether `type` is a concrete floating-point type (f32 or f64).
 static bool is_concrete_float(const SemaType *type) {
     return type != NULL && (type->kind == STYPE_F32 || type->kind == STYPE_F64);
 }
 
-// Indique si `type` est numérique (entier ou flottant, concret ou littéral).
+// Returns whether `type` is numeric (integer or float, concrete or untyped literal).
 static bool is_numeric(const SemaType *type) {
     return is_concrete_int(type) || is_concrete_float(type) ||
            (type != NULL && (type->kind == STYPE_INT_UNTYPED || type->kind == STYPE_FLOAT_UNTYPED));
 }
 
-// Vérifie l'égalité structurelle exacte entre deux SemaType récursifs (ex: **i32 == **i32).
+// Checks exact structural equality between two recursive SemaTypes (e.g., **i32 == **i32).
 static bool types_equal(const SemaType *a, const SemaType *b) {
     if (a == NULL || b == NULL) {
         return false;
@@ -263,17 +263,17 @@ static bool types_equal(const SemaType *a, const SemaType *b) {
 static TypeDecl *find_type(Sema *s, const char *name, size_t len);
 static bool is_subtype_of(Sema *s, const TypeDecl *child, const TypeDecl *ancestor);
 
-// Vérifie si une valeur de type `actual` est strictement assignable à `expected`.
-// Règle 2 : aucune conversion implicite entre types concrets (i32 != f64, *i32 != *i64).
-// Seuls les littéraux non typés (42, 3.14) et l'upcasting `*Enfant -> *Parent` sont autorisés.
+// Checks whether a value of type `actual` is strictly assignable to `expected`.
+// Rule 2: no implicit conversion between concrete types (i32 != f64, *i32 != *i64).
+// Only untyped literals (42, 3.14) and `*Child -> *Parent` upcasting are allowed.
 static bool types_compatible(Sema *s, const SemaType *expected, const SemaType *actual) {
     if (is_error_type(expected) || is_error_type(actual)) {
-        return true; // Évite les erreurs en cascade
+        return true; // Avoid cascading errors
     }
     if (types_equal(expected, actual)) {
         return true;
     }
-    // Upcasting sûr sur pointeurs : `*Enfant` est compatible avec `*Parent`
+    // Safe pointer upcasting: `*Child` is compatible with `*Parent`
     if (expected->kind == STYPE_POINTER && actual->kind == STYPE_POINTER &&
         expected->inner != NULL && actual->inner != NULL &&
         expected->inner->kind == STYPE_STRUCT && actual->inner->kind == STYPE_STRUCT) {
@@ -289,14 +289,14 @@ static bool types_compatible(Sema *s, const SemaType *expected, const SemaType *
     if (actual->kind == STYPE_FLOAT_UNTYPED && is_concrete_float(expected)) {
         return true;
     }
-    // Un optionnel `?T` accepte `none` ainsi que toute valeur compatible avec `T`.
+    // An optional `?T` accepts `none` as well as any value compatible with `T`.
     if (expected->kind == STYPE_OPTIONAL) {
         if (actual->kind == STYPE_NONE) {
             return true;
         }
         return types_compatible(s, expected->inner, actual);
     }
-    // Un résultat faillible `!T` accepte une erreur (`Error`) ou une valeur de type `T`.
+    // A fallible result `!T` accepts an error (`Error`) or a value of type `T`.
     if (expected->kind == STYPE_FALLIBLE) {
         if (actual->kind == STYPE_ERROR_VAL) {
             return true;
@@ -306,12 +306,12 @@ static bool types_compatible(Sema *s, const SemaType *expected, const SemaType *
     return false;
 }
 
-// Compare une tranche source (ptr, len) avec une chaîne C terminée par '\0'.
+// Compares a source slice (ptr, len) with a null-terminated C string.
 static bool slice_eq_cstr(const char *ptr, size_t len, const char *cstr) {
     return strlen(cstr) == len && memcmp(ptr, cstr, len) == 0;
 }
 
-// Compare deux tranches source pour égalité exacte.
+// Compares two source slices for exact equality.
 static bool slice_eq(const char *a, size_t alen, const char *b, size_t blen) {
     return alen == blen && memcmp(a, b, alen) == 0;
 }
@@ -412,10 +412,10 @@ static const char *build_type_mismatch_help(const SemaType *expected,
 }
 
 // =========================================================================
-// Gestion des portées (Scopes) et de la table des symboles
+// Scope and symbol table management
 // =========================================================================
 
-// Empile une nouvelle portée locale liée à la portée courante.
+// Pushes a new local scope linked to the current scope.
 static void push_scope(Sema *s) {
     Scope *scope = (Scope *)calloc(1, sizeof(Scope));
     scope->parent = s->current_scope;
@@ -444,7 +444,7 @@ static void pop_scope(Sema *s) {
     free(old);
 }
 
-// Cherche une variable uniquement dans la portée locale courante (détecte les doublons).
+// Looks up a variable only in the current local scope (detects duplicates).
 static VarSymbol *find_var_in_current_scope(Sema *s, const char *name, size_t len) {
     Scope *scope = s->current_scope;
     if (scope == NULL) {
@@ -499,7 +499,7 @@ static VarSymbol *declare_var(Sema *s, Token name, SemaType *type, bool is_const
     return sym;
 }
 
-// Cherche une fonction `op` déclarée au niveau du fichier.
+// Looks up a top-level `op` function declared in the file.
 static OpSymbol *find_op(Sema *s, const char *name, size_t len) {
     for (size_t i = 0; i < s->op_count; i++) {
         if (slice_eq(s->ops[i].name, s->ops[i].length, name, len)) {
@@ -509,7 +509,7 @@ static OpSymbol *find_op(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
-// Cherche une énumération `enum` déclarée au niveau du fichier.
+// Looks up a top-level `enum` declared in the file.
 static EnumDecl *find_enum(Sema *s, const char *name, size_t len) {
     for (size_t i = 0; i < s->enum_count; i++) {
         if (slice_eq(s->enums[i]->name.start, s->enums[i]->name.length, name, len)) {
@@ -519,7 +519,7 @@ static EnumDecl *find_enum(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
-// Cherche l'index d'une variante dans un `enum` (-1 si introuvable).
+// Looks up the index of a variant in an `enum` (-1 if not found).
 static int find_enum_variant(const EnumDecl *en, const char *name, size_t len) {
     for (size_t i = 0; i < en->variant_count; i++) {
         if (slice_eq(en->variants[i].start, en->variants[i].length, name, len)) {
@@ -529,7 +529,7 @@ static int find_enum_variant(const EnumDecl *en, const char *name, size_t len) {
     return -1;
 }
 
-// Cherche un `mixin` déclaré au niveau du fichier.
+// Looks up a top-level `mixin` declared in the file.
 static MixinDecl *find_mixin(Sema *s, const char *name, size_t len) {
     for (size_t i = 0; i < s->mixin_count; i++) {
         if (slice_eq(s->mixins[i]->name.start, s->mixins[i]->name.length, name, len)) {
@@ -539,7 +539,7 @@ static MixinDecl *find_mixin(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
-// Cherche un `type` utilisateur déclaré au niveau du fichier.
+// Looks up a top-level user `type` declared in the file.
 static TypeDecl *find_type(Sema *s, const char *name, size_t len) {
     for (size_t i = 0; i < s->type_count; i++) {
         if (slice_eq(s->types[i]->name.start, s->types[i]->name.length, name, len)) {
@@ -549,7 +549,7 @@ static TypeDecl *find_type(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
-// Renvoie le `TypeDecl` parent direct de `td` (NULL s'il n'hérite de rien).
+// Returns the direct parent `TypeDecl` of `td` (NULL if it has no parent).
 static TypeDecl *find_parent_type(Sema *s, const TypeDecl *td) {
     if (td == NULL || !td->has_parent) {
         return NULL;
@@ -557,7 +557,7 @@ static TypeDecl *find_parent_type(Sema *s, const TypeDecl *td) {
     return find_type(s, td->parent_name.start, td->parent_name.length);
 }
 
-// Indique si `child` hérite directement ou indirectement de `ancestor`.
+// Returns whether `child` inherits directly or indirectly from `ancestor`.
 static bool is_subtype_of(Sema *s, const TypeDecl *child, const TypeDecl *ancestor) {
     const TypeDecl *cur = find_parent_type(s, child);
     for (int depth = 0; cur != NULL && depth < 64; depth++) {
@@ -569,7 +569,7 @@ static bool is_subtype_of(Sema *s, const TypeDecl *child, const TypeDecl *ancest
     return false;
 }
 
-// Cherche un attribut dans `td` puis dans ses ancêtres. Écrit le propriétaire dans `out_owner`.
+// Looks up a field in `td` and its ancestors. Writes the owning type to `out_owner`.
 static FieldDecl *find_field_in_hierarchy(Sema *s, TypeDecl *td, const char *name, size_t len,
                                           TypeDecl **out_owner) {
     TypeDecl *cur = td;
@@ -587,7 +587,7 @@ static FieldDecl *find_field_in_hierarchy(Sema *s, TypeDecl *td, const char *nam
     return NULL;
 }
 
-// Cherche une méthode dans `td` puis dans ses ancêtres (override prioritaire).
+// Looks up a method in `td` and its ancestors (overrides take precedence).
 static MethodDecl *find_method_in_hierarchy(Sema *s, TypeDecl *td, const char *name, size_t len,
                                             TypeDecl **out_owner) {
     TypeDecl *cur = td;
@@ -605,7 +605,7 @@ static MethodDecl *find_method_in_hierarchy(Sema *s, TypeDecl *td, const char *n
     return NULL;
 }
 
-// Cherche une méthode d'extension (`extend`) sur un type primitif, String ou enum.
+// Looks up an extension method (`extend`) on a primitive type, String, or enum.
 static MethodDecl *find_extend_method(Sema *s, const SemaType *obj_type, const char *name, size_t len) {
     if (obj_type == NULL) {
         return NULL;
@@ -631,7 +631,7 @@ static MethodDecl *find_extend_method(Sema *s, const SemaType *obj_type, const c
 
 static SemaType *resolve_type(Sema *s, const TypeExpr *type);
 
-// Vérifie si `td` (ou l'un de ses ancêtres) définit `+op String to_s()` (0 paramètre).
+// Checks whether `td` (or one of its ancestors) defines `+op String to_s()` (0 parameters).
 static bool type_has_public_to_s(Sema *s, TypeDecl *td) {
     if (td == NULL) {
         return false;
@@ -644,8 +644,8 @@ static bool type_has_public_to_s(Sema *s, TypeDecl *td) {
     return ret != NULL && ret->kind == STYPE_STRING;
 }
 
-// Vérifie les méthodes natives d'introspection compile-time sur tout `type` :
-// `type_name()`, `field_count()`, `fields()`, `methods()`. Renvoie NULL si ce n'en est pas une.
+// Checks built-in compile-time introspection methods on any `type`:
+// `type_name()`, `field_count()`, `fields()`, `methods()`. Returns NULL if not one.
 static SemaType *check_introspection_call(Sema *s, const Expr *call_expr, Token mname) {
     bool is_str_intro = slice_eq_cstr(mname.start, mname.length, "type_name") ||
                         slice_eq_cstr(mname.start, mname.length, "fields") ||
@@ -664,10 +664,10 @@ static SemaType *check_introspection_call(Sema *s, const Expr *call_expr, Token 
 }
 
 // =========================================================================
-// Résolution d'un TypeExpr syntaxique en SemaType récursif
+// Resolving a syntactic TypeExpr into a recursive SemaType
 // =========================================================================
 
-// Convertit un nœud TypeExpr de l'AST en SemaType alloué dans l'arène.
+// Converts an AST TypeExpr node into a SemaType allocated in the arena.
 static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
     if (type == NULL) {
         return make_simple_type(s->arena, STYPE_ERROR);
@@ -781,12 +781,12 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
 }
 
 // =========================================================================
-// Vérification des Expressions (et annotation de `expr->resolved_type`)
+// Expression checking (and annotating `expr->resolved_type`)
 // =========================================================================
 
 static SemaType *check_expr(Sema *s, Expr *expr);
 
-// Renvoie le nombre de paramètres obligatoires (sans valeur par défaut).
+// Returns the number of required parameters (without a default value).
 static size_t count_required_params(const Param *params, size_t count) {
     size_t req = 0;
     for (size_t i = 0; i < count; i++) {
@@ -797,8 +797,8 @@ static size_t count_required_params(const Param *params, size_t count) {
     return req;
 }
 
-// Vérifie le typage des expressions par défaut d'une liste de paramètres.
-// Évaluées sans `self` ni portée locale (car injectées sur le site d'appel).
+// Type-checks the default value expressions of a parameter list.
+// Evaluated without `self` or local scope (since they are injected at the call site).
 static void check_param_defaults(Sema *s, const Param *params, size_t count) {
     TypeDecl *saved_type = s->current_type;
     SemaType *saved_ext = s->current_ext_self;
@@ -825,7 +825,7 @@ static void check_param_defaults(Sema *s, const Param *params, size_t count) {
 }
 static void check_block(Sema *s, Stmt *block, bool create_scope);
 
-// Vérifie les interpolations `{nom_var}` dans une chaîne passée à `print(...)`.
+// Checks `{var_name}` interpolations in a string passed to `print(...)`.
 static void check_print_interpolation(Sema *s, Token str_tok) {
     const char *p = str_tok.start + 1;
     const char *end = str_tok.start + str_tok.length - 1;
@@ -864,16 +864,16 @@ static void check_print_interpolation(Sema *s, Token str_tok) {
     }
 }
 
-// Vérifie un appel de fonction, de méthode (`obj.m(...)`) ou de constructeur (`Player(...)`).
+// Checks a function call, method call (`obj.m(...)`), or constructor call (`Player(...)`).
 static SemaType *check_call_expr(Sema *s, Expr *expr) {
     Expr *callee = expr->as.call.callee;
 
-    // 1. Appel de méthode : `Type.static_m(...)`, `obj.m(...)` ou introspection
+    // 1. Method call: `Type.static_m(...)`, `obj.m(...)`, or introspection
     if (callee != NULL && callee->kind == EXPR_MEMBER) {
         Expr *obj = callee->as.member.object;
         Token mname = callee->as.member.member;
 
-        // 1a. Module natif `fs` (`fs.read`, `fs.write`, `fs.exists`)
+        // 1a. Built-in `fs` module (`fs.read`, `fs.write`, `fs.exists`)
         if (obj != NULL && obj->kind == EXPR_IDENT) {
             Token obj_tok = obj->as.literal.token;
             if (slice_eq_cstr(obj_tok.start, obj_tok.length, "fs") &&
@@ -928,7 +928,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             }
         }
 
-        // 1b. Appel sur un nom de type : `Player.guest()` ou `Player.type_name()`
+        // 1b. Call on a type name: `Player.guest()` or `Player.type_name()`
         if (obj != NULL && obj->kind == EXPR_IDENT) {
             Token obj_tok = obj->as.literal.token;
             if (find_var(s, obj_tok.start, obj_tok.length) == NULL) {
@@ -1003,13 +1003,13 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             }
         }
 
-        // 1b. Appel sur une instance : `obj.methode(args...)` (fonctionne sur T et *T / self)
+        // 1c. Call on an instance: `obj.method(args...)` (works on T and *T / self)
         SemaType *obj_type = check_expr(s, obj);
         if (is_error_type(obj_type)) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
-        // Méthodes natives sur List<T>, Stack<T>, Queue<T>
+        // Built-in methods on List<T>, Stack<T>, Queue<T>
         if (st != NULL && (st->kind == STYPE_LIST || st->kind == STYPE_STACK || st->kind == STYPE_QUEUE)) {
             if (slice_eq_cstr(mname.start, mname.length, "push")) {
                 if (expr->as.call.arg_count != 1) {
@@ -1065,7 +1065,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
 
-        // Méthodes natives sur Dict<K, V>
+        // Built-in methods on Dict<K, V>
         if (st != NULL && st->kind == STYPE_DICT) {
             if (slice_eq_cstr(mname.start, mname.length, "set")) {
                 if (expr->as.call.arg_count != 2) {
@@ -1127,7 +1127,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
 
-        // Méthodes natives sur Set<T>
+        // Built-in methods on Set<T>
         if (st != NULL && st->kind == STYPE_SET) {
             if (slice_eq_cstr(mname.start, mname.length, "add") ||
                 slice_eq_cstr(mname.start, mname.length, "has") ||
@@ -1161,7 +1161,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             return make_simple_type(s->arena, STYPE_ERROR);
         }
 
-        // Méthodes natives sur String (disponibles sans import)
+        // Built-in methods on String (available without import)
         if (st != NULL && st->kind == STYPE_STRING) {
             if (slice_eq_cstr(mname.start, mname.length, "is_empty")) {
                 if (expr->as.call.arg_count != 0) {
@@ -1217,7 +1217,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         }
 
         if (st == NULL || st->kind != STYPE_STRUCT) {
-            // Vérifie s'il existe une méthode d'extension (`extend i32`, `extend String`, etc.)
+            // Check for an extension method (`extend i32`, `extend String`, etc.)
             MethodDecl *em = find_extend_method(s, obj_type, mname.start, mname.length);
             if (em != NULL) {
                 size_t min_args = count_required_params(em->op.params, em->op.param_count);
@@ -1328,7 +1328,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
 
     Token name = callee->as.literal.token;
 
-    // Fonction native `print(...)`
+    // Built-in `print(...)` function
     if (slice_eq_cstr(name.start, name.length, "print")) {
         if (expr->as.call.arg_count != 1) {
             sema_error(s, expr->line, expr->col, "print() expects exactly 1 argument");
@@ -1351,7 +1351,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         return make_simple_type(s->arena, STYPE_VOID);
     }
 
-    // Fonction native `input()` : lit une ligne sur stdin -> `!String`
+    // Built-in `input()` function: reads a line from stdin -> `!String`
     if (slice_eq_cstr(name.start, name.length, "input")) {
         if (expr->as.call.arg_count != 0) {
             sema_error(s, expr->line, expr->col, "input() ne prend aucun argument");
@@ -1360,7 +1360,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                                  make_simple_type(s->arena, STYPE_STRING));
     }
 
-    // Fonction native `error("message")` : crée une valeur d'erreur pour un retour `!T`
+    // Built-in `error("message")` function: creates an error value for a `!T` return
     if (slice_eq_cstr(name.start, name.length, "error")) {
         if (expr->as.call.arg_count != 1) {
             sema_error(s, expr->line, expr->col, "error() expects exactly 1 String message");
@@ -1374,7 +1374,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         return make_simple_type(s->arena, STYPE_ERROR_VAL);
     }
 
-    // Constructeur d'un `type` : `Player(args...)`
+    // Constructor of a `type`: `Player(args...)`
     TypeDecl *td = find_type(s, name.start, name.length);
     if (td != NULL) {
         size_t max_params = (td->ctor != NULL) ? td->ctor->param_count : 0;
@@ -1410,7 +1410,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         return make_struct_type(s->arena, td->name.start, td->name.length);
     }
 
-    // Fonction `op` définie dans le fichier
+    // `op` function defined in the file
     OpSymbol *op = find_op(s, name.start, name.length);
     if (op == NULL) {
         char buf[256], hint_buf[128];
@@ -1455,7 +1455,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     return op->return_type;
 }
 
-// Vérifie une opération binaire (+, -, *, /, %, ==, !=, <, <=, >, >=, &&, ||).
+// Checks a binary operation (+, -, *, /, %, ==, !=, <, <=, >, >=, &&, ||).
 static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     SemaType *left = check_expr(s, expr->as.binary.left);
     SemaType *right = check_expr(s, expr->as.binary.right);
@@ -1567,7 +1567,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     return common;
 }
 
-// Vérifie une expression quelconque et annote `expr->resolved_type`.
+// Checks any expression and annotates `expr->resolved_type`.
 static SemaType *check_expr(Sema *s, Expr *expr) {
     if (expr == NULL) {
         return make_simple_type(s->arena, STYPE_ERROR);
@@ -1633,7 +1633,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             Expr *operand = expr->as.unary.operand;
 
             if (op == TOKEN_AMP) {
-                // `&x` : autorisé uniquement sur une variable mutable (jamais sur const ni littéral)
+                // `&x`: only allowed on a mutable variable (never on const or a literal)
                 if (operand == NULL || operand->kind != EXPR_IDENT) {
                     sema_error(s, expr->line, expr->col,
                                "address-of operator '&' can only be applied to a variable");
@@ -1669,7 +1669,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             }
 
             if (op == TOKEN_STAR) {
-                // `*ptr` : déréférencement d'un pointeur `*T` -> renvoie `T`
+                // `*ptr`: dereference of a `*T` pointer -> returns `T`
                 if (inner->kind != STYPE_POINTER) {
                     char t_s[128], buf[256];
                     sema_type_format(inner, t_s, sizeof(t_s));
@@ -1790,7 +1790,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     result = make_enum_type(s->arena, en->name.start, en->name.length);
                     break;
                 }
-                // Attribut static de classe : `Player.MAX_HP` / `Player.count`
+                // Static class field: `Player.MAX_HP` / `Player.count`
                 if (find_var(s, obj_tok.start, obj_tok.length) == NULL) {
                     TypeDecl *static_td = find_type(s, obj_tok.start, obj_tok.length);
                     if (static_td != NULL) {
@@ -1965,12 +1965,12 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
 }
 
 // =========================================================================
-// Vérification des Instructions (Statements)
+// Statement checking
 // =========================================================================
 
 static void check_stmt(Sema *s, Stmt *stmt);
 
-// Vérifie un bloc `{ ... }` dans sa propre nouvelle portée lexicale.
+// Checks a `{ ... }` block, optionally creating a new lexical scope.
 static void check_block(Sema *s, Stmt *block, bool create_scope) {
     if (create_scope) {
         push_scope(s);
@@ -1983,7 +1983,7 @@ static void check_block(Sema *s, Stmt *block, bool create_scope) {
     }
 }
 
-// Vérifie une affectation (`x = val` ou `*ptr = val`).
+// Checks an assignment (`x = val` or `*ptr = val`).
 static void check_assign_stmt(Sema *s, Stmt *stmt) {
     Expr *target = stmt->as.assign.target;
     SemaType *val_type = check_expr(s, stmt->as.assign.value);
@@ -2017,17 +2017,17 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         target->resolved_type = var->type;
         target_type = var->type;
     } else if (target->kind == EXPR_UNARY && target->as.unary.op == TOKEN_STAR) {
-        // `*ptr = val` : vérifie que `ptr` est bien un pointeur `*T`
+        // `*ptr = val`: checks that `ptr` is a `*T` pointer
         target_type = check_expr(s, target);
     } else if (target->kind == EXPR_INDEX) {
         // `list[i] = val`
         target_type = check_expr(s, target);
     } else if (target->kind == EXPR_MEMBER) {
-        // `Type.static_var = val`, `self.champ = val` ou `obj.champ = val`
+        // `Type.static_var = val`, `self.field = val`, or `obj.field = val`
         Expr *obj = target->as.member.object;
         Token mem = target->as.member.member;
 
-        // Cas 1 : affectation d'un attribut static de classe (`Player.count += 1`)
+        // Case 1: assignment to a static class field (`Player.count += 1`)
         if (obj != NULL && obj->kind == EXPR_IDENT &&
             find_var(s, obj->as.literal.token.start, obj->as.literal.token.length) == NULL) {
             TypeDecl *static_td = find_type(s, obj->as.literal.token.start, obj->as.literal.token.length);
@@ -2137,8 +2137,8 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
     }
 }
 
-// Évalue une constante entière ou caractère pour un `case` de `switch`.
-// Renvoie true si l'expression est une constante valide et écrit sa valeur dans `out_val`.
+// Evaluates an integer or char constant for a `switch` `case`.
+// Returns true if the expression is a valid constant and writes its value to `out_val`.
 static bool eval_switch_const_int(const Expr *expr, long long *out_val) {
     if (expr == NULL) {
         return false;
@@ -2164,7 +2164,7 @@ static bool eval_switch_const_int(const Expr *expr, long long *out_val) {
     }
     if (expr->kind == EXPR_CHAR) {
         Token tok = expr->as.literal.token;
-        // Format attendu : 'a' ou '\n', '\t', '\\', '\''
+        // Expected format: 'a' or '\n', '\t', '\\', '\''
         if (tok.length == 3) {
             *out_val = (unsigned char)tok.start[1];
             return true;
@@ -2184,7 +2184,7 @@ static bool eval_switch_const_int(const Expr *expr, long long *out_val) {
     return false;
 }
 
-// Vérifie une instruction `switch` (types, constantes, doublons et exhaustivité sur enum).
+// Checks a `switch` statement (types, constants, duplicates, and enum exhaustiveness).
 static void check_switch_stmt(Sema *s, Stmt *stmt) {
     SemaType *subj = check_expr(s, stmt->as.switch_stmt.subject);
     if (is_error_type(subj)) {
@@ -2249,7 +2249,7 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
         if (stmt->as.switch_stmt.default_body != NULL) {
             check_stmt(s, stmt->as.switch_stmt.default_body);
         } else if (en != NULL && covered != NULL) {
-            // Vérification d'exhaustivité : toutes les variantes doivent être couvertes !
+            // Exhaustiveness check: every variant must be covered
             for (size_t v = 0; v < en->variant_count; v++) {
                 if (!covered[v]) {
                     char buf[256];
@@ -2310,7 +2310,7 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
     }
 }
 
-// Vérifie une instruction quelconque.
+// Checks any statement.
 static void check_stmt(Sema *s, Stmt *stmt) {
     if (stmt == NULL) {
         return;
@@ -2506,17 +2506,17 @@ static void check_stmt(Sema *s, Stmt *stmt) {
 }
 
 // =========================================================================
-// Point d'entrée de l'analyse sémantique (2 passes sur les `op`)
+// Semantic analysis entry point (2 passes over `op` declarations)
 // =========================================================================
 
-// Vérifie tout un programme en 2 passes (signatures `op`, puis corps des fonctions).
+// Checks an entire program in 2 passes (`op` signatures, then function bodies).
 bool sema_check_program(const char *filename, Program *program, Arena *arena) {
     Sema s;
     memset(&s, 0, sizeof(Sema));
     s.filename = filename;
     s.arena = arena;
 
-    // Passe 0 : enregistrer toutes les énumérations `enum` et vérifier leurs variantes
+    // Pass 0: register all `enum` declarations and validate their variants
     for (size_t i = 0; i < program->enum_count; i++) {
         EnumDecl *en = program->enums[i];
         if (slice_eq_cstr(en->name.start, en->name.length, "String") ||
@@ -2528,7 +2528,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             continue;
         }
 
-        // Vérifier l'absence de variantes en double dans l'enum
+        // Check for duplicate variants in the enum
         for (size_t a = 0; a < en->variant_count; a++) {
             for (size_t b = a + 1; b < en->variant_count; b++) {
                 if (slice_eq(en->variants[a].start, en->variants[a].length,
@@ -2550,7 +2550,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.enums[s.enum_count++] = en;
     }
 
-    // Passe 0a-bis : enregistrer tous les `mixin` déclarés au niveau global
+    // Pass 0a-bis: register all top-level `mixin` declarations
     for (size_t i = 0; i < program->mixin_count; i++) {
         MixinDecl *mx = program->mixins[i];
         if (slice_eq_cstr(mx->name.start, mx->name.length, "Equatable") ||
@@ -2569,7 +2569,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.mixins[s.mixin_count++] = mx;
     }
 
-    // Passe 0b : enregistrer tous les `type` utilisateur et vérifier les doublons internes
+    // Pass 0b: register all user `type` declarations and check for internal duplicates
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
         if (slice_eq_cstr(td->name.start, td->name.length, "String") ||
@@ -2613,7 +2613,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.types[s.type_count++] = td;
     }
 
-    // Passe 0b-bis : injecter les `use Mixin` dans chaque `type` (et activer Equatable/Comparable)
+    // Pass 0b-bis: inject `use Mixin` members into each `type` (and enable Equatable/Comparable)
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
         for (size_t u = 0; u < td->use_count; u++) {
@@ -2637,7 +2637,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                 continue;
             }
 
-            // Injecter les attributs du mixin
+            // Inject mixin fields
             if (mx->field_count > 0) {
                 size_t new_fc = td->field_count + mx->field_count;
                 FieldDecl *nf = (FieldDecl *)arena_alloc(arena, new_fc * sizeof(FieldDecl));
@@ -2669,7 +2669,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                 td->field_count = out_fc;
             }
 
-            // Injecter les méthodes du mixin (les méthodes déjà définies dans `td` gardent priorité)
+            // Inject mixin methods (methods already defined in `td` take precedence)
             if (mx->method_count > 0) {
                 size_t new_mc = td->method_count + mx->method_count;
                 MethodDecl *nm = (MethodDecl *)arena_alloc(arena, new_mc * sizeof(MethodDecl));
@@ -2696,9 +2696,9 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 0b-ter : traiter les `extend Type { ... }`
-    // - Sur un `type` utilisateur : injection directe dans `td->methods`
-    // - Sur un primitif / String / enum : enregistrement dans `s.extends`
+    // Pass 0b-ter: process `extend Type { ... }` blocks
+    // - On a user `type`: inject directly into `td->methods`
+    // - On a primitive / String / enum: register in `s.extends`
     for (size_t i = 0; i < program->extend_count; i++) {
         ExtendDecl *ext = program->extends[i];
         SemaType *target = resolve_type(&s, ext->target_type);
@@ -2748,7 +2748,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 0c : valider l'héritage simple (`type B : A`) — existence, cycles, doublons d'attributs
+    // Pass 0c: validate single inheritance (`type B : A`) — existence, cycles, duplicate fields
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
         if (!td->has_parent) {
@@ -2785,7 +2785,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 0d : valider les contrats des mixins standards (`Equatable` -> eq, `Comparable` -> cmp)
+    // Pass 0d: validate standard mixin contracts (`Equatable` -> eq, `Comparable` -> cmp)
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
         SemaType *self_st = make_struct_type(arena, td->name.start, td->name.length);
@@ -2828,7 +2828,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 1 : enregistrer toutes les signatures `op`
+    // Pass 1: register all `op` signatures
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
         if (find_op(&s, decl->name.start, decl->name.length) != NULL) {
@@ -2859,7 +2859,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 2 : vérifier le corps de chaque `op` (et les valeurs par défaut)
+    // Pass 2: check the body of each `op` (and default parameter values)
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
         check_param_defaults(&s, decl->params, decl->param_count);
@@ -2880,7 +2880,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         pop_scope(&s);
     }
 
-    // Passe 2b : vérifier les champs, constructeurs et méthodes de chaque `type`
+    // Pass 2b: check fields, constructors, and methods of each `type`
     for (size_t i = 0; i < program->type_count; i++) {
         TypeDecl *td = program->types[i];
         s.current_type = td;
@@ -2937,7 +2937,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.current_type = NULL;
     }
 
-    // Passe 2c : vérifier le corps des méthodes d'extension sur primitifs / String / enum
+    // Pass 2c: check extension method bodies on primitives / String / enum
     for (size_t i = 0; i < s.extend_count; i++) {
         ExtendDecl *ext = s.extends[i];
         s.current_ext_self = s.extend_types[i];

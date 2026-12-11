@@ -19,8 +19,8 @@ typedef struct {
     bool panic_mode;        // Suppresses cascading errors until synchronized
 } Parser;
 
-// Parse tout un fichier source Crux et renvoie son Program (alloué dans `arena`).
-// En cas d'erreur lexicale ou syntaxique, affiche le diagnostic et met `*had_error = true`.
+// Parses an entire Crux source file and returns its Program (allocated in `arena`).
+// On lexical or syntax errors, reports diagnostics and sets `*had_error = true`.
 Program *parser_parse_source(const char *filename, const char *source, Arena *arena, bool *had_error);
 
 #endif // CRUX_PARSER_H

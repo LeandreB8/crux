@@ -4,13 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Aligne une taille vers le multiple supérieur de 8 octets (requis pour
-// éviter les accès mémoire non alignés sur les structs et pointeurs).
+// Aligns a size up to the next multiple of 8 bytes (required to
+// avoid unaligned memory accesses on structs and pointers).
 static size_t align_up_8(size_t size) {
     return (size + 7) & ~(size_t)7;
 }
 
-// Alloue un nouveau bloc chaîné d'au moins `capacity` octets.
+// Allocates a new linked chunk of at least `capacity` bytes.
 static ArenaChunk *arena_new_chunk(size_t capacity) {
     ArenaChunk *chunk = (ArenaChunk *)malloc(sizeof(ArenaChunk) + capacity);
     if (chunk == NULL) {
@@ -23,14 +23,14 @@ static ArenaChunk *arena_new_chunk(size_t capacity) {
     return chunk;
 }
 
-// Initialise une arène vide. Si `chunk_size` vaut 0, utilise 64 Ko par défaut.
+// Initializes an empty arena. If `chunk_size` is 0, defaults to 64 KB.
 void arena_init(Arena *arena, size_t chunk_size) {
     arena->head = NULL;
     arena->default_chunk_size = (chunk_size > 0) ? chunk_size : (64 * 1024);
 }
 
-// Alloue `size` octets alignés et mis à zéro dans le bloc courant (ou dans
-// un nouveau bloc si l'espace restant ne suffit plus).
+// Allocates `size` aligned, zeroed bytes in the current chunk (or in
+// a new chunk if the remaining space is insufficient).
 void *arena_alloc(Arena *arena, size_t size) {
     size_t aligned = align_up_8(size);
     if (aligned == 0) {
@@ -53,7 +53,7 @@ void *arena_alloc(Arena *arena, size_t size) {
     return ptr;
 }
 
-// Parcourt la liste chaînée des blocs de l'arène et les libère tous.
+// Walks the linked list of arena chunks and frees them all.
 void arena_free(Arena *arena) {
     ArenaChunk *cur = arena->head;
     while (cur != NULL) {

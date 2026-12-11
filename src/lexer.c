@@ -4,7 +4,7 @@
 #include <string.h>
 
 // =========================================================================
-// Table des mots-clés réservés de Crux
+// Reserved keyword table for Crux
 // =========================================================================
 
 typedef struct {
@@ -13,7 +13,7 @@ typedef struct {
 } Keyword;
 
 static const Keyword KEYWORDS[] = {
-    // Déclarations
+    // Declarations
     { "var",      TOKEN_VAR },
     { "const",    TOKEN_CONST },
     { "op",       TOKEN_OP },
@@ -27,7 +27,7 @@ static const Keyword KEYWORDS[] = {
     { "mem",      TOKEN_MEM },
     { "static",   TOKEN_STATIC },
 
-    // Contrôle
+    // Control flow
     { "if",       TOKEN_IF },
     { "else",     TOKEN_ELSE },
     { "for",      TOKEN_FOR },
@@ -40,14 +40,14 @@ static const Keyword KEYWORDS[] = {
     { "return",   TOKEN_RETURN },
     { "catch",    TOKEN_CATCH },
 
-    // Valeurs spéciales
+    // Special values
     { "self",     TOKEN_SELF },
     { "none",     TOKEN_NONE },
     { "true",     TOKEN_TRUE },
     { "false",    TOKEN_FALSE },
     { "void",     TOKEN_VOID },
 
-    // Types primitifs
+    // Primitive types
     { "i8",       TOKEN_I8 },
     { "i16",      TOKEN_I16 },
     { "i32",      TOKEN_I32 },
@@ -65,20 +65,20 @@ static const Keyword KEYWORDS[] = {
 static const size_t KEYWORD_COUNT = sizeof(KEYWORDS) / sizeof(KEYWORDS[0]);
 
 // =========================================================================
-// Fonctions utilitaires de navigation dans le texte source
+// Source text navigation helpers
 // =========================================================================
 
-// Indique si le lexer a atteint la fin du buffer source ('\0').
+// Returns true if the lexer has reached the end of the source buffer ('\0').
 static bool is_at_end(const Lexer *lexer) {
     return *lexer->current == '\0';
 }
 
-// Regarde le caractère courant sans avancer le curseur.
+// Looks at the current character without advancing the cursor.
 static char peek(const Lexer *lexer) {
     return *lexer->current;
 }
 
-// Regarde le caractère juste après le courant (lookahead de 1).
+// Looks at the character right after the current one (1-char lookahead).
 static char peek_next(const Lexer *lexer) {
     if (is_at_end(lexer)) {
         return '\0';
@@ -86,7 +86,7 @@ static char peek_next(const Lexer *lexer) {
     return lexer->current[1];
 }
 
-// Consomme et renvoie le caractère courant en mettant à jour ligne et colonne.
+// Consumes and returns the current character, updating line and column.
 static char advance(Lexer *lexer) {
     char c = *lexer->current;
     lexer->current++;
@@ -99,7 +99,7 @@ static char advance(Lexer *lexer) {
     return c;
 }
 
-// Si le caractère courant vaut `expected`, on le consomme et on renvoie true.
+// If the current character matches `expected`, consumes it and returns true.
 static bool match(Lexer *lexer, char expected) {
     if (is_at_end(lexer) || *lexer->current != expected) {
         return false;
@@ -108,7 +108,7 @@ static bool match(Lexer *lexer, char expected) {
     return true;
 }
 
-// Construit un Token à partir de son type, de sa tranche source et de sa position.
+// Builds a Token from its kind, source slice, and position.
 static Token make_token(TokenKind kind, const char *start, size_t length, int line, int col) {
     Token tok;
     tok.kind = kind;
@@ -119,23 +119,23 @@ static Token make_token(TokenKind kind, const char *start, size_t length, int li
     return tok;
 }
 
-// Construit un token d'erreur dont le texte est le message d'explication.
+// Builds an error token whose text is the explanation message.
 static Token error_token(const char *message, int line, int col) {
     return make_token(TOKEN_ERROR, message, strlen(message), line, col);
 }
 
 // =========================================================================
-// Espaces et commentaires //
+// Whitespace and // comments
 // =========================================================================
 
-// Saute les espaces, tabulations, '\r' et les commentaires // jusqu'à la fin de ligne.
+// Skips spaces, tabs, '\r', and // comments up to the end of the line.
 static void skip_spaces_and_comments(Lexer *lexer) {
     for (;;) {
         char c = peek(lexer);
         if (c == ' ' || c == '\t' || c == '\r') {
             advance(lexer);
         } else if (c == '/' && peek_next(lexer) == '/') {
-            // On laisse le '\n' pour que le lexer puisse émettre TOKEN_NEWLINE
+            // Leave '\n' so the lexer can emit TOKEN_NEWLINE
             while (!is_at_end(lexer) && peek(lexer) != '\n') {
                 advance(lexer);
             }
@@ -146,11 +146,11 @@ static void skip_spaces_and_comments(Lexer *lexer) {
 }
 
 // =========================================================================
-// Lecture des différents types de lexèmes
+// Lexeme scanning functions
 // =========================================================================
 
-// Vérifie si la tranche [start, start + length) est un mot-clé réservé.
-// Renvoie le TokenKind du mot-clé, ou TOKEN_IDENT sinon.
+// Checks whether the slice [start, start + length) is a reserved keyword.
+// Returns the keyword TokenKind, or TOKEN_IDENT otherwise.
 static TokenKind lookup_keyword(const char *start, size_t length) {
     for (size_t i = 0; i < KEYWORD_COUNT; i++) {
         if (strlen(KEYWORDS[i].text) == length &&
@@ -161,7 +161,7 @@ static TokenKind lookup_keyword(const char *start, size_t length) {
     return TOKEN_IDENT;
 }
 
-// Lit un identifiant ou un mot-clé (commence par lettre ou '_').
+// Scans an identifier or keyword (starts with a letter or '_').
 static Token scan_identifier(Lexer *lexer, const char *start, int line, int col) {
     while (isalnum((unsigned char)peek(lexer)) || peek(lexer) == '_') {
         advance(lexer);
@@ -171,9 +171,9 @@ static Token scan_identifier(Lexer *lexer, const char *start, int line, int col)
     return make_token(kind, start, length, line, col);
 }
 
-// Lit un entier décimal, un entier hexadécimal (0x...) ou un flottant (3.14).
+// Scans a decimal integer, hexadecimal integer (0x...), or float (3.14).
 static Token scan_number(Lexer *lexer, const char *start, int line, int col) {
-    // Cas hexadécimal : 0x1A2F
+    // Hexadecimal literal: 0x1A2F
     if (*start == '0' && (peek(lexer) == 'x' || peek(lexer) == 'X')) {
         advance(lexer);
         if (!isxdigit((unsigned char)peek(lexer))) {
@@ -189,10 +189,10 @@ static Token scan_number(Lexer *lexer, const char *start, int line, int col) {
         advance(lexer);
     }
 
-    // Attention à la plage `0..5` : on ne lit un flottant que si le '.'
-    // est immédiatement suivi d'un chiffre (ex: 2.0).
+    // Watch out for `0..5` ranges: only scan a float if '.' is
+    // immediately followed by a digit (e.g. 2.0).
     if (peek(lexer) == '.' && isdigit((unsigned char)peek_next(lexer))) {
-        advance(lexer); // consomme '.'
+        advance(lexer); // consume '.'
         while (isdigit((unsigned char)peek(lexer))) {
             advance(lexer);
         }
@@ -202,16 +202,16 @@ static Token scan_number(Lexer *lexer, const char *start, int line, int col) {
     return make_token(TOKEN_INT_LIT, start, (size_t)(lexer->current - start), line, col);
 }
 
-// Lit une chaîne entre guillemets doubles ("...") en gérant les échappements (\n, \", etc.).
+// Scans a double-quoted string ("...") handling escapes (\n, \", etc.).
 static Token scan_string(Lexer *lexer, const char *start, int line, int col) {
     while (!is_at_end(lexer) && peek(lexer) != '"') {
         if (peek(lexer) == '\n') {
             return error_token("unterminated string literal before end of line", line, col);
         }
         if (peek(lexer) == '\\' && !is_at_end(lexer)) {
-            advance(lexer); // consomme '\'
+            advance(lexer); // consume '\'
             if (!is_at_end(lexer)) {
-                advance(lexer); // consomme le caractère échappé
+                advance(lexer); // consume escaped character
             }
             continue;
         }
@@ -222,11 +222,11 @@ static Token scan_string(Lexer *lexer, const char *start, int line, int col) {
         return error_token("unterminated string literal at end of file", line, col);
     }
 
-    advance(lexer); // consomme le '"' fermant
+    advance(lexer); // consume closing '"'
     return make_token(TOKEN_STRING_LIT, start, (size_t)(lexer->current - start), line, col);
 }
 
-// Lit un littéral caractère entre guillemets simples ('a', '\n').
+// Scans a single-quoted character literal ('a', '\n').
 static Token scan_char(Lexer *lexer, const char *start, int line, int col) {
     if (is_at_end(lexer) || peek(lexer) == '\n') {
         return error_token("unterminated char literal", line, col);
@@ -246,24 +246,24 @@ static Token scan_char(Lexer *lexer, const char *start, int line, int col) {
         return error_token("invalid char literal (expected closing single quote)", line, col);
     }
 
-    advance(lexer); // consomme le '\'' fermant
+    advance(lexer); // consume closing '\''
     return make_token(TOKEN_CHAR_LIT, start, (size_t)(lexer->current - start), line, col);
 }
 
 // =========================================================================
-// API publique du Lexer
+// Public Lexer API
 // =========================================================================
 
-// Initialise le lexer au début du buffer source (ligne 1, colonne 1).
+// Initializes the lexer at the start of the source buffer (line 1, col 1).
 void lexer_init(Lexer *lexer, const char *source) {
     lexer->source = source;
     lexer->current = source;
     lexer->line = 1;
     lexer->col = 1;
-    lexer->last_was_newline = true; // Évite un NEWLINE inutile en tout début de fichier
+    lexer->last_was_newline = true; // Avoid an unnecessary NEWLINE at the very start of the file
 }
 
-// Avance dans le texte source et renvoie le prochain token reconnu.
+// Advances through the source text and returns the next recognized token.
 Token lexer_next_token(Lexer *lexer) {
     for (;;) {
         skip_spaces_and_comments(lexer);
@@ -277,10 +277,10 @@ Token lexer_next_token(Lexer *lexer) {
         int col = lexer->col;
         char c = advance(lexer);
 
-        // Fin de ligne significative (Crux n'utilise pas de ';')
+        // Significant newline (Crux does not use ';')
         if (c == '\n') {
             if (lexer->last_was_newline) {
-                // On regroupe les lignes vides consécutives
+                // Collapse consecutive blank lines
                 continue;
             }
             lexer->last_was_newline = true;
@@ -289,17 +289,17 @@ Token lexer_next_token(Lexer *lexer) {
 
         lexer->last_was_newline = false;
 
-        // Identifiants et mots-clés
+        // Identifiers and keywords
         if (isalpha((unsigned char)c) || c == '_') {
             return scan_identifier(lexer, start, line, col);
         }
 
-        // Nombres
+        // Numbers
         if (isdigit((unsigned char)c)) {
             return scan_number(lexer, start, line, col);
         }
 
-        // Chaînes et caractères
+        // Strings and characters
         if (c == '"') {
             return scan_string(lexer, start, line, col);
         }
@@ -307,7 +307,7 @@ Token lexer_next_token(Lexer *lexer) {
             return scan_char(lexer, start, line, col);
         }
 
-        // Délimiteurs et opérateurs (1 ou 2 caractères)
+        // Delimiters and operators (1 or 2 characters)
         switch (c) {
             case '(': return make_token(TOKEN_LPAREN,   start, 1, line, col);
             case ')': return make_token(TOKEN_RPAREN,   start, 1, line, col);
@@ -392,7 +392,7 @@ Token lexer_next_token(Lexer *lexer) {
     }
 }
 
-// Traduit une valeur de l'enum TokenKind en chaîne lisible pour l'affichage.
+// Translates a TokenKind enum value into a human-readable string for display.
 const char *token_kind_name(TokenKind kind) {
     switch (kind) {
         case TOKEN_EOF:        return "EOF";

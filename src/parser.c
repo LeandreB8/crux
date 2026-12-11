@@ -6,10 +6,10 @@
 #include <string.h>
 
 // =========================================================================
-// Utilitaires de navigation dans le flux de tokens
+// Token stream navigation helpers
 // =========================================================================
 
-// Renvoie le token situé à `pos + offset` (ou TOKEN_EOF si hors limites).
+// Returns the token at `pos + offset` (or TOKEN_EOF if out of bounds).
 static Token peek_at(const Parser *p, size_t offset) {
     if (p->pos + offset >= p->count) {
         return p->tokens[p->count - 1]; // TOKEN_EOF
@@ -17,12 +17,12 @@ static Token peek_at(const Parser *p, size_t offset) {
     return p->tokens[p->pos + offset];
 }
 
-// Renvoie le token courant sans avancer.
+// Returns the current token without advancing.
 static Token peek(const Parser *p) {
     return peek_at(p, 0);
 }
 
-// Consomme et renvoie le token courant.
+// Consumes and returns the current token.
 static Token advance(Parser *p) {
     Token tok = peek(p);
     if (p->pos + 1 < p->count) {
@@ -31,12 +31,12 @@ static Token advance(Parser *p) {
     return tok;
 }
 
-// Vérifie si le token courant a le type `kind`.
+// Checks whether the current token has type `kind`.
 static bool check(const Parser *p, TokenKind kind) {
     return peek(p).kind == kind;
 }
 
-// Si le token courant vaut `kind`, le consomme et renvoie true.
+// Consumes the current token and returns true if it matches `kind`.
 static bool match(Parser *p, TokenKind kind) {
     if (!check(p, kind)) {
         return false;
@@ -45,7 +45,7 @@ static bool match(Parser *p, TokenKind kind) {
     return true;
 }
 
-// Ignore tous les retours à la ligne consécutifs.
+// Skips all consecutive newlines.
 static void skip_newlines(Parser *p) {
     while (match(p, TOKEN_NEWLINE)) {
     }
@@ -122,7 +122,7 @@ static void synchronize_top_level(Parser *p) {
     }
 }
 
-// Exige un token de type `kind`, sinon signale une erreur.
+// Expects a token of type `kind`, reporting an error otherwise.
 static Token expect(Parser *p, TokenKind kind, const char *message) {
     if (check(p, kind)) {
         return advance(p);
@@ -132,7 +132,7 @@ static Token expect(Parser *p, TokenKind kind, const char *message) {
     return tok;
 }
 
-// Indique si `kind` correspond à un mot-clé de type primitif Crux.
+// Returns true if `kind` is a Crux primitive type keyword.
 static bool is_primitive_type(TokenKind kind) {
     switch (kind) {
         case TOKEN_I8:
@@ -154,14 +154,14 @@ static bool is_primitive_type(TokenKind kind) {
     }
 }
 
-// Indique si `kind` est un opérateur d'affectation (=, +=, -=, *=, /=).
+// Returns true if `kind` is an assignment operator (=, +=, -=, *=, /=).
 static bool is_assign_op(TokenKind kind) {
     return kind == TOKEN_EQ || kind == TOKEN_PLUS_EQ || kind == TOKEN_MINUS_EQ ||
            kind == TOKEN_STAR_EQ || kind == TOKEN_SLASH_EQ;
 }
 
 // =========================================================================
-// Déclarations anticipées (récursion mutuelle entre parseurs)
+// Forward declarations (mutual recursion between parsers)
 // =========================================================================
 
 static TypeExpr *parse_type(Parser *p);
@@ -171,14 +171,14 @@ static Stmt *parse_block(Parser *p);
 static Token *tokenize_all(const char *filename, const char *source, size_t *out_count, bool *had_error);
 
 // =========================================================================
-// Parsing des Types (ex: i32, *i32, ?*Player, !String, List<String>)
+// Type parsing (e.g. i32, *i32, ?*Player, !String, List<String>)
 // =========================================================================
 
-// Analyse une expression de type (modificateurs préfixes *, ?, ! puis nom/générique).
+// Parses a type expression (prefix modifiers *, ?, ! followed by name/generic).
 static TypeExpr *parse_type(Parser *p) {
     Token tok = peek(p);
 
-    // Modificateurs préfixes collés au type : *T, ?T, !T
+    // Prefix modifiers attached to the type: *T, ?T, !T
     if (tok.kind == TOKEN_STAR || tok.kind == TOKEN_QUESTION || tok.kind == TOKEN_BANG) {
         advance(p);
         TypeExpr *node = (TypeExpr *)arena_alloc(p->arena, sizeof(TypeExpr));
@@ -195,11 +195,11 @@ static TypeExpr *parse_type(Parser *p) {
         return node;
     }
 
-    // Type primitif ou identifiant de type (String, Player, List<T>...)
+    // Primitive type or type identifier (String, Player, List<T>...)
     if (is_primitive_type(tok.kind) || tok.kind == TOKEN_IDENT) {
         Token name = advance(p);
 
-        // Cas générique : List<String>, Map<String, i32>
+        // Generic case: List<String>, Map<String, i32>
         if (match(p, TOKEN_LT)) {
             TypeExpr **args = NULL;
             size_t count = 0;
@@ -247,10 +247,10 @@ static TypeExpr *parse_type(Parser *p) {
 }
 
 // =========================================================================
-// Parsing des Expressions (Descente Récursive par priorité d'opérateurs)
+// Expression parsing (recursive descent by operator precedence)
 // =========================================================================
 
-// Alloue un nœud Expr dans l'arène avec son kind et sa position.
+// Allocates an Expr node in the arena with its kind and source position.
 static Expr *new_expr(Parser *p, ExprKind kind, Token tok) {
     Expr *e = (Expr *)arena_alloc(p->arena, sizeof(Expr));
     e->kind = kind;
@@ -259,9 +259,9 @@ static Expr *new_expr(Parser *p, ExprKind kind, Token tok) {
     return e;
 }
 
-// Crée un nœud EXPR_STRING synthétique pour un segment de texte littéral (avec guillemets).
+// Creates a synthetic EXPR_STRING node for a literal text segment (with quotes).
 static Expr *make_string_chunk(Parser *p, const char *start, size_t len, Token origin) {
-    // Copie le texte entouré de '"' et dé-échappe \{ et \} pour éviter les warnings C
+    // Copies the text wrapped in '"' and unescapes \{ and \} to avoid C warnings
     char *buf = (char *)arena_alloc(p->arena, len + 3);
     size_t out = 0;
     buf[out++] = '"';
@@ -288,12 +288,12 @@ static Expr *make_string_chunk(Parser *p, const char *start, size_t len, Token o
     return e;
 }
 
-// Parse un littéral chaîne, en découpant les interpolations `{expr}` en nœud EXPR_INTERP.
+// Parses a string literal, splitting `{expr}` interpolations into an EXPR_INTERP node.
 static Expr *parse_string_expr(Parser *p, Token tok) {
     const char *cur = tok.start + 1;
     const char *end = tok.start + tok.length - 1;
 
-    // Vérification rapide : y a-t-il au moins un '{' non échappé ?
+    // Quick check: is there at least one unescaped '{'?
     bool has_interp = false;
     bool has_escaped_brace = false;
     for (const char *s = cur; s < end; s++) {
@@ -338,7 +338,7 @@ static Expr *parse_string_expr(Parser *p, Token tok) {
                 parts[count++] = make_string_chunk(p, chunk_start, (size_t)(cur - chunk_start), tok);
             }
 
-            cur++; // saute '{'
+            cur++; // skip '{'
             const char *expr_start = cur;
             int depth = 1;
             bool in_str = false;
@@ -367,7 +367,7 @@ static Expr *parse_string_expr(Parser *p, Token tok) {
             if (expr_len == 0) {
                 parser_error(p, tok, "empty '{}' interpolation is not allowed in string literal");
             } else {
-                // Copie la sous-expression dans l'arène pour que ses tokens restent valides
+                // Copy the sub-expression into the arena so its tokens remain valid
                 char *sub_src = (char *)arena_alloc(p->arena, expr_len + 1);
                 memcpy(sub_src, expr_start, expr_len);
                 sub_src[expr_len] = '\0';
@@ -407,7 +407,7 @@ static Expr *parse_string_expr(Parser *p, Token tok) {
                 }
             }
 
-            cur++; // saute '}'
+            cur++; // skip '}'
             chunk_start = cur;
             continue;
         }
@@ -432,7 +432,7 @@ static Expr *parse_string_expr(Parser *p, Token tok) {
     return interp;
 }
 
-// Analyse une expression primaire : littéraux, identifiants, parenthèses, cast primitif.
+// Parses a primary expression: literals, identifiers, parentheses, primitive casts.
 static Expr *parse_primary(Parser *p) {
     Token tok = peek(p);
 
@@ -477,7 +477,7 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     if (tok.kind == TOKEN_IDENT) {
-        // Constructeur de collection générique : `List<i32>()`, `Stack<String>()`, `Queue<i32>()`, etc.
+        // Generic collection constructor: `List<i32>()`, `Stack<String>()`, `Queue<i32>()`, etc.
         bool is_builtin_generic =
             ((tok.length == 4 && memcmp(tok.start, "List", 4) == 0) ||
              (tok.length == 5 && memcmp(tok.start, "Stack", 5) == 0) ||
@@ -498,7 +498,7 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
 
-    // Conversion explicite sur type primitif : ex. f64(x), i32(y)
+    // Explicit primitive type cast: e.g. f64(x), i32(y)
     if (is_primitive_type(tok.kind) && tok.kind != TOKEN_VOID && peek_at(p, 1).kind == TOKEN_LPAREN) {
         TypeExpr *target = parse_type(p);
         expect(p, TOKEN_LPAREN, "expected '(' after cast type");
@@ -511,7 +511,7 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
 
-    // Expression entre parenthèses : (a + b)
+    // Parenthesized expression: (a + b)
     if (match(p, TOKEN_LPAREN)) {
         Expr *inner = parse_expr(p);
         expect(p, TOKEN_RPAREN, "expected ')' after expression");
@@ -523,7 +523,7 @@ static Expr *parse_primary(Parser *p) {
     return NULL;
 }
 
-// Analyse les opérateurs postfixés : appels `f(...)` et accès membre `a.b`.
+// Parses postfix operators: calls `f(...)`, member access `a.b`, and indexing `a[i]`.
 static Expr *parse_call(Parser *p) {
     Expr *expr = parse_primary(p);
 
@@ -591,7 +591,7 @@ static Expr *parse_call(Parser *p) {
     return expr;
 }
 
-// Analyse les opérateurs unaires préfixes : -x, !flag, *ptr, &x.
+// Parses prefix unary operators: -x, !flag, *ptr, &x.
 static Expr *parse_unary(Parser *p) {
     Token tok = peek(p);
     if (tok.kind == TOKEN_MINUS || tok.kind == TOKEN_BANG ||
@@ -606,7 +606,7 @@ static Expr *parse_unary(Parser *p) {
     return parse_call(p);
 }
 
-// Analyse la multiplication, la division et le modulo (*, /, %).
+// Parses multiplication, division, and modulo (*, /, %).
 static Expr *parse_factor(Parser *p) {
     Expr *left = parse_unary(p);
     while (check(p, TOKEN_STAR) || check(p, TOKEN_SLASH) || check(p, TOKEN_PERCENT)) {
@@ -621,7 +621,7 @@ static Expr *parse_factor(Parser *p) {
     return left;
 }
 
-// Analyse l'addition et la soustraction (+, -).
+// Parses addition and subtraction (+, -).
 static Expr *parse_term(Parser *p) {
     Expr *left = parse_factor(p);
     while (check(p, TOKEN_PLUS) || check(p, TOKEN_MINUS)) {
@@ -636,7 +636,7 @@ static Expr *parse_term(Parser *p) {
     return left;
 }
 
-// Analyse les comparaisons (<, <=, >, >=).
+// Parses comparisons (<, <=, >, >=).
 static Expr *parse_comparison(Parser *p) {
     Expr *left = parse_term(p);
     while (check(p, TOKEN_LT) || check(p, TOKEN_LT_EQ) ||
@@ -652,7 +652,7 @@ static Expr *parse_comparison(Parser *p) {
     return left;
 }
 
-// Analyse les tests d'égalité (==, !=).
+// Parses equality checks (==, !=).
 static Expr *parse_equality(Parser *p) {
     Expr *left = parse_comparison(p);
     while (check(p, TOKEN_EQ_EQ) || check(p, TOKEN_BANG_EQ)) {
@@ -667,7 +667,7 @@ static Expr *parse_equality(Parser *p) {
     return left;
 }
 
-// Analyse le ET logique (&&).
+// Parses logical AND (&&).
 static Expr *parse_and(Parser *p) {
     Expr *left = parse_equality(p);
     while (check(p, TOKEN_AMP_AMP)) {
@@ -682,7 +682,7 @@ static Expr *parse_and(Parser *p) {
     return left;
 }
 
-// Analyse le OU logique (||) : niveau le plus bas des expressions.
+// Parses logical OR (||): lowest precedence binary expression level.
 static Expr *parse_or(Parser *p) {
     Expr *left = parse_and(p);
     while (check(p, TOKEN_PIPE_PIPE)) {
@@ -697,7 +697,7 @@ static Expr *parse_or(Parser *p) {
     return left;
 }
 
-// Analyse l'opérateur de déballage optionnel `maybe else fallback` et `expr catch err { ... }`.
+// Parses optional unwrapping `maybe else fallback` and `expr catch err { ... }`.
 static Expr *parse_or_else(Parser *p) {
     Expr *expr = parse_or(p);
     while (check(p, TOKEN_ELSE) || check(p, TOKEN_CATCH)) {
@@ -723,16 +723,16 @@ static Expr *parse_or_else(Parser *p) {
     return expr;
 }
 
-// Point d'entrée pour analyser n'importe quelle expression.
+// Entry point for parsing any expression.
 static Expr *parse_expr(Parser *p) {
     return parse_or_else(p);
 }
 
 // =========================================================================
-// Parsing des Instructions (Statements)
+// Statement parsing
 // =========================================================================
 
-// Alloue un nœud Stmt dans l'arène avec son kind et sa position.
+// Allocates a Stmt node in the arena with its kind and source position.
 static Stmt *new_stmt(Parser *p, StmtKind kind, Token tok) {
     Stmt *s = (Stmt *)arena_alloc(p->arena, sizeof(Stmt));
     s->kind = kind;
@@ -741,7 +741,7 @@ static Stmt *new_stmt(Parser *p, StmtKind kind, Token tok) {
     return s;
 }
 
-// Vérifie que l'instruction se termine proprement par une fin de ligne ou '}'.
+// Checks that a statement ends cleanly with a newline or '}'.
 static void expect_stmt_end(Parser *p) {
     if (check(p, TOKEN_NEWLINE)) {
         advance(p);
@@ -753,9 +753,9 @@ static void expect_stmt_end(Parser *p) {
     parser_error(p, peek(p), "expected end of line after statement");
 }
 
-// Analyse une déclaration `var Type nom = expr` ou `const Type nom = expr`.
+// Parses a `var Type name = expr` or `const Type name = expr` declaration.
 static Stmt *parse_var_decl(Parser *p) {
-    Token kw = advance(p); // TOKEN_VAR ou TOKEN_CONST
+    Token kw = advance(p); // TOKEN_VAR or TOKEN_CONST
     bool is_const = (kw.kind == TOKEN_CONST);
 
     TypeExpr *type = parse_type(p);
@@ -778,7 +778,7 @@ static Stmt *parse_var_decl(Parser *p) {
     return stmt;
 }
 
-// Analyse un `if (cond) { ... }` suivi éventuellement d'un `else` sur la ligne suivante.
+// Parses an `if (cond) { ... }` optionally followed by `else` on the next line.
 static Stmt *parse_if_stmt(Parser *p) {
     Token kw = advance(p); // TOKEN_IF
     expect(p, TOKEN_LPAREN, "expected '(' after 'if'");
@@ -788,8 +788,8 @@ static Stmt *parse_if_stmt(Parser *p) {
     skip_newlines(p);
     Stmt *then_branch = parse_block(p);
 
-    // En Crux, `else` se place sur une nouvelle ligne après '}'.
-    // On regarde après les sauts de ligne s'il y a un `else`.
+    // In Crux, `else` is placed on a new line after '}'.
+    // Look past newlines to check for an `else`.
     Stmt *else_branch = NULL;
     size_t saved_pos = p->pos;
     skip_newlines(p);
@@ -811,12 +811,12 @@ static Stmt *parse_if_stmt(Parser *p) {
     return stmt;
 }
 
-// Analyse la boucle unique `for (...)` : infinie, plage `0..10`, ou condition.
+// Parses the unified `for (...)` loop: infinite, range `0..10`, iterable, or condition.
 static Stmt *parse_for_stmt(Parser *p) {
     Token kw = advance(p); // TOKEN_FOR
     expect(p, TOKEN_LPAREN, "expected '(' after 'for'");
 
-    // Cas 1 : boucle infinie `for () { ... }`
+    // Case 1: infinite loop `for () { ... }`
     if (match(p, TOKEN_RPAREN)) {
         skip_newlines(p);
         Stmt *body = parse_block(p);
@@ -825,7 +825,7 @@ static Stmt *parse_for_stmt(Parser *p) {
         return stmt;
     }
 
-    // Cas 2 : boucle `for (Type x in ...)` — soit plage `a..b`, soit itération sur collection
+    // Case 2: `for (Type x in ...)` loop — either range `a..b` or collection iteration
     if ((is_primitive_type(peek(p).kind) || peek(p).kind == TOKEN_IDENT) &&
         peek_at(p, 1).kind == TOKEN_IDENT &&
         peek_at(p, 2).kind == TOKEN_IN) {
@@ -861,7 +861,7 @@ static Stmt *parse_for_stmt(Parser *p) {
         return stmt;
     }
 
-    // Cas 3 : boucle conditionnelle `for (cond) { ... }`
+    // Case 3: conditional loop `for (cond) { ... }`
     Expr *cond = parse_expr(p);
     expect(p, TOKEN_RPAREN, "expected ')' after 'for' condition");
     skip_newlines(p);
@@ -873,7 +873,7 @@ static Stmt *parse_for_stmt(Parser *p) {
     return stmt;
 }
 
-// Analyse `return` ou `return expr`.
+// Parses `return` or `return expr`.
 static Stmt *parse_return_stmt(Parser *p) {
     Token kw = advance(p); // TOKEN_RETURN
     Expr *value = NULL;
@@ -887,7 +887,7 @@ static Stmt *parse_return_stmt(Parser *p) {
     return stmt;
 }
 
-// Analyse un bloc `{ stmt1; stmt2; ... }`.
+// Parses a block `{ stmt1; stmt2; ... }`.
 static Stmt *parse_block(Parser *p) {
     Token lbrace = expect(p, TOKEN_LBRACE, "expected '{' to open block");
 
@@ -922,7 +922,7 @@ static Stmt *parse_block(Parser *p) {
     return block;
 }
 
-// Analyse une instruction `switch (expr) { case val { ... } default { ... } }`.
+// Parses a `switch (expr) { case val { ... } default { ... } }` statement.
 static Stmt *parse_switch_stmt(Parser *p) {
     Token kw = expect(p, TOKEN_SWITCH, "expected 'switch'");
     expect(p, TOKEN_LPAREN, "expected '(' after 'switch'");
@@ -982,7 +982,7 @@ static Stmt *parse_switch_stmt(Parser *p) {
     return stmt;
 }
 
-// Analyse une instruction quelconque à l'intérieur d'un bloc.
+// Parses any statement inside a block.
 static Stmt *parse_stmt(Parser *p) {
     Token tok = peek(p);
 
@@ -1023,7 +1023,7 @@ static Stmt *parse_stmt(Parser *p) {
         return stmt;
     }
 
-    // Expression ou affectation (`x = expr`, `*ptr = expr`, `x += 1`, etc.)
+    // Expression or assignment (`x = expr`, `*ptr = expr`, `x += 1`, etc.)
     Expr *expr = parse_expr(p);
     if (is_assign_op(peek(p).kind)) {
         Token op = advance(p);
@@ -1045,10 +1045,10 @@ static Stmt *parse_stmt(Parser *p) {
 }
 
 // =========================================================================
-// Parsing des Déclarations au niveau fichier (`enum`, `op`)
+// Top-level declaration parsing (`enum`, `op`, etc.)
 // =========================================================================
 
-// Analyse une déclaration d'énumération : `enum State { Idle, Running, Dead }`.
+// Parses an enum declaration: `enum State { Idle, Running, Dead }`.
 static EnumDecl *parse_enum_decl(Parser *p) {
     Token kw = expect(p, TOKEN_ENUM, "expected 'enum'");
     Token name = expect(p, TOKEN_IDENT, "expected enum name");
@@ -1095,7 +1095,7 @@ static EnumDecl *parse_enum_decl(Parser *p) {
     return decl;
 }
 
-// Analyse une liste de paramètres `(Type p1, Type p2, ...)` (parenthèses incluses).
+// Parses a parameter list `(Type p1, Type p2, ...)` (including parentheses).
 static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
     expect(p, TOKEN_LPAREN, "expected '(' for parameter list");
 
@@ -1140,7 +1140,7 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
     free(params);
 }
 
-// Analyse une déclaration de fonction : `op TypeRetour nom(Type p1, ...) { ... }`.
+// Parses a function declaration: `op ReturnType name(Type p1, ...) { ... }`.
 static OpDecl *parse_op_decl(Parser *p) {
     Token kw = expect(p, TOKEN_OP, "expected 'op' to declare a function");
     TypeExpr *return_type = parse_type(p);
@@ -1165,7 +1165,7 @@ static OpDecl *parse_op_decl(Parser *p) {
     return decl;
 }
 
-// Analyse un prototype de fonction C dans `extern "C" { op Ret nom(Params) }`.
+// Parses a C function prototype inside `extern "C" { op Ret name(Params) }`.
 static OpDecl *parse_extern_op_decl(Parser *p) {
     Token kw = expect(p, TOKEN_OP, "expected 'op' inside extern \"C\" block");
     TypeExpr *return_type = parse_type(p);
@@ -1188,7 +1188,7 @@ static OpDecl *parse_extern_op_decl(Parser *p) {
     return decl;
 }
 
-// Analyse une déclaration de mixin : `mixin Nom { champs, méthodes }`.
+// Parses a mixin declaration: `mixin Name { fields, methods }`.
 static MixinDecl *parse_mixin_decl(Parser *p) {
     Token kw = expect(p, TOKEN_MIXIN, "expected 'mixin'");
     Token name = expect(p, TOKEN_IDENT, "expected mixin name");
@@ -1278,7 +1278,7 @@ static MixinDecl *parse_mixin_decl(Parser *p) {
     return decl;
 }
 
-// Analyse une déclaration d'extension : `extend Type { +op ... }`.
+// Parses an extension declaration: `extend Type { +op ... }`.
 static ExtendDecl *parse_extend_decl(Parser *p) {
     Token kw = expect(p, TOKEN_EXTEND, "expected 'extend'");
     TypeExpr *target_type = parse_type(p);
@@ -1331,7 +1331,7 @@ static ExtendDecl *parse_extend_decl(Parser *p) {
     return decl;
 }
 
-// Analyse une déclaration de classe/struct : `type Nom [: Parent] { champs, constructeur, méthodes }`.
+// Parses a class/struct declaration: `type Name [: Parent] { fields, constructor, methods }`.
 static TypeDecl *parse_type_decl(Parser *p) {
     Token kw = expect(p, TOKEN_TYPE, "expected 'type'");
     Token name = expect(p, TOKEN_IDENT, "expected type name");
@@ -1420,7 +1420,7 @@ static TypeDecl *parse_type_decl(Parser *p) {
                    member_tok.length == name.length &&
                    memcmp(member_tok.start, name.start, name.length) == 0 &&
                    peek_at(p, 1).kind == TOKEN_LPAREN) {
-            advance(p); // consomme le nom du constructeur
+            advance(p); // consume constructor name
             if (ctor != NULL) {
                 parser_error(p, member_tok, "a 'type' can only define one constructor");
             }
@@ -1476,10 +1476,10 @@ static TypeDecl *parse_type_decl(Parser *p) {
 }
 
 // =========================================================================
-// API publique : Tokenisation complète puis Parsing du Programme
+// Public API: full tokenization followed by program parsing
 // =========================================================================
 
-// Exécute le Lexer sur tout le fichier et renvoie le tableau de tokens (terminé par EOF).
+// Runs the lexer over the entire file and returns the token array (terminated by EOF).
 static Token *tokenize_all(const char *filename, const char *source, size_t *out_count, bool *had_error) {
     Lexer lexer;
     lexer_init(&lexer, source);
@@ -1513,7 +1513,7 @@ static Token *tokenize_all(const char *filename, const char *source, size_t *out
     return tokens;
 }
 
-// Parse un fichier source Crux complet et renvoie la racine Program de l'AST.
+// Parses a complete Crux source file and returns the root Program AST node.
 Program *parser_parse_source(const char *filename, const char *source, Arena *arena, bool *had_error) {
     *had_error = false;
     diag_register_source(filename, source);
@@ -1566,7 +1566,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             } else if (target.kind == TOKEN_IDENT) {
                 is_str = false;
                 advance(&p);
-                // Supporte les chemins de modules hiérarchiques : `import std/math`, `import a/b`
+                // Supports hierarchical module paths: `import std/math`, `import a/b`
                 if (check(&p, TOKEN_SLASH)) {
                     char path_buf[512];
                     size_t pos = 0;

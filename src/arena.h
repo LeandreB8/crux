@@ -3,28 +3,28 @@
 
 #include <stddef.h>
 
-// Bloc mémoire chaîné interne à l'arène (64 Ko par défaut).
+// Linked memory chunk internal to the arena (64 KB by default).
 typedef struct ArenaChunk {
     struct ArenaChunk *next;
     size_t capacity;
     size_t used;
-    unsigned char data[]; // Tableau flexible C11 (données contiguës)
+    unsigned char data[]; // C11 flexible array member (contiguous data)
 } ArenaChunk;
 
-// Allocateur d'arène (Bump Allocator) utilisé pour allouer tous les nœuds
-// de l'AST en O(1) et tout libérer d'un seul coup à la fin.
+// Arena allocator (bump allocator) used to allocate all AST nodes
+// in O(1) and free everything at once at the end.
 typedef struct {
     ArenaChunk *head;
     size_t default_chunk_size;
 } Arena;
 
-// Initialise une arène vide avec une taille de bloc par défaut.
+// Initializes an empty arena with a default chunk size.
 void arena_init(Arena *arena, size_t chunk_size);
 
-// Alloue `size` octets alignés sur 8 octets et initialisés à zéro.
+// Allocates `size` bytes aligned to 8 bytes and zero-initialized.
 void *arena_alloc(Arena *arena, size_t size);
 
-// Libère tous les blocs mémoire alloués par l'arène en un seul appel.
+// Frees all memory chunks allocated by the arena in a single call.
 void arena_free(Arena *arena);
 
 #endif // CRUX_ARENA_H

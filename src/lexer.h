@@ -4,21 +4,21 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-// Tous les types de tokens reconnus par le langage Crux.
+// All token kinds recognized by the Crux language.
 typedef enum {
-    // Spéciaux
+    // Special
     TOKEN_EOF = 0,
     TOKEN_NEWLINE,
     TOKEN_ERROR,
 
-    // Identifiants et littéraux
+    // Identifiers and literals
     TOKEN_IDENT,
     TOKEN_INT_LIT,
     TOKEN_FLOAT_LIT,
     TOKEN_STRING_LIT,
     TOKEN_CHAR_LIT,
 
-    // Mots-clés de déclaration
+    // Declaration keywords
     TOKEN_VAR,
     TOKEN_CONST,
     TOKEN_OP,
@@ -32,7 +32,7 @@ typedef enum {
     TOKEN_MEM,
     TOKEN_STATIC,
 
-    // Mots-clés de contrôle
+    // Control flow keywords
     TOKEN_IF,
     TOKEN_ELSE,
     TOKEN_FOR,
@@ -45,14 +45,14 @@ typedef enum {
     TOKEN_RETURN,
     TOKEN_CATCH,
 
-    // Valeurs spéciales
+    // Special values
     TOKEN_SELF,
     TOKEN_NONE,
     TOKEN_TRUE,
     TOKEN_FALSE,
     TOKEN_VOID,
 
-    // Types primitifs
+    // Primitive types
     TOKEN_I8,
     TOKEN_I16,
     TOKEN_I32,
@@ -66,7 +66,7 @@ typedef enum {
     TOKEN_BOOL,
     TOKEN_CHAR,
 
-    // Délimiteurs et ponctuation
+    // Delimiters and punctuation
     TOKEN_LPAREN,       // (
     TOKEN_RPAREN,       // )
     TOKEN_LBRACE,       // {
@@ -78,7 +78,7 @@ typedef enum {
     TOKEN_DOT,          // .
     TOKEN_DOT_DOT,      // ..
 
-    // Opérateurs
+    // Operators
     TOKEN_PLUS,         // +
     TOKEN_PLUS_EQ,      // +=
     TOKEN_MINUS,        // -
@@ -103,8 +103,8 @@ typedef enum {
     TOKEN_QUESTION      // ?
 } TokenKind;
 
-// Un Token est un "String Slice" qui pointe directement dans le buffer
-// du code source : zéro malloc par token.
+// A Token is a string slice pointing directly into the source buffer:
+// zero malloc per token.
 typedef struct {
     TokenKind kind;
     const char *start;
@@ -113,22 +113,22 @@ typedef struct {
     int col;
 } Token;
 
-// État interne du Lexer pendant la lecture d'un fichier source.
+// Internal state of the Lexer while scanning a source file.
 typedef struct {
-    const char *source;     // Début du fichier source
-    const char *current;    // Caractère en cours de lecture
-    int line;               // Ligne courante (commence à 1)
-    int col;                // Colonne courante (commence à 1)
-    bool last_was_newline;  // Évite d'émettre plusieurs NEWLINE d'affilée
+    const char *source;     // Start of the source file
+    const char *current;    // Current character being scanned
+    int line;               // Current line (1-based)
+    int col;                // Current column (1-based)
+    bool last_was_newline;  // Avoids emitting consecutive NEWLINEs
 } Lexer;
 
-// Initialise le lexer sur une chaîne source terminée par '\0'.
+// Initializes the lexer on a null-terminated source string.
 void lexer_init(Lexer *lexer, const char *source);
 
-// Lit et renvoie le prochain token. Renvoie TOKEN_EOF à la fin du fichier.
+// Reads and returns the next token. Returns TOKEN_EOF at end of file.
 Token lexer_next_token(Lexer *lexer);
 
-// Renvoie le nom lisible d'un TokenKind (utile pour le debug et les erreurs).
+// Returns the human-readable name of a TokenKind (useful for debugging and errors).
 const char *token_kind_name(TokenKind kind);
 
 #endif // CRUX_LEXER_H

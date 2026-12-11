@@ -11,7 +11,7 @@ typedef struct {
     size_t cap;
 } FmtBuf;
 
-// Ajoute `n` octets au tampon de formatage.
+// Appends `n` bytes to the formatting buffer.
 static void fb_append_n(FmtBuf *fb, const char *s, size_t n) {
     if (fb->len + n + 1 > fb->cap) {
         size_t ncap = (fb->cap == 0) ? 512 : fb->cap * 2;
@@ -24,14 +24,14 @@ static void fb_append_n(FmtBuf *fb, const char *s, size_t n) {
     fb->data[fb->len] = '\0';
 }
 
-// Ajoute `indent` niveaux d'indentation (4 espaces par niveau).
+// Appends `indent` levels of indentation (4 spaces per level).
 static void fb_append_indent(FmtBuf *fb, int indent) {
     for (int i = 0; i < indent; i++) {
         fb_append_n(fb, "    ", 4);
     }
 }
 
-// Compte le delta d'accolades `{` (+1) / `}` (-1) sur une ligne en ignorant chaînes et `//`.
+// Counts brace delta `{` (+1) / `}` (-1) on a line while ignoring strings and `//`.
 static void count_line_braces(const char *line, size_t len, int *leading_closes, int *net_delta) {
     int closes = 0;
     size_t i = 0;
@@ -48,7 +48,7 @@ static void count_line_braces(const char *line, size_t len, int *leading_closes,
     for (size_t j = 0; j < len; j++) {
         char c = line[j];
         if (!in_str && !in_char && c == '/' && j + 1 < len && line[j + 1] == '/') {
-            break; // commentaire jusqu'en fin de ligne
+            break; // comment to end of line
         }
         if (in_str) {
             if (c == '\\' && j + 1 < len) { j++; continue; }
@@ -68,7 +68,7 @@ static void count_line_braces(const char *line, size_t len, int *leading_closes,
     *net_delta = delta;
 }
 
-// Formate un code source Crux complet (4 espaces, `else` sur nouvelle ligne, préserve les `//`).
+// Formats a complete Crux source file (4 spaces, `else` on a new line, preserves `//`).
 char *crux_format_source(const char *source) {
     FmtBuf out = {0};
     fb_append_n(&out, "", 0);
@@ -81,7 +81,7 @@ char *crux_format_source(const char *source) {
         const char *nl = strchr(p, '\n');
         size_t raw_len = (nl != NULL) ? (size_t)(nl - p) : strlen(p);
 
-        // Retire '\r' éventuel et espaces en début / fin de ligne
+        // Strip optional '\r' and leading/trailing whitespace
         size_t start = 0;
         while (start < raw_len && (p[start] == ' ' || p[start] == '\t' || p[start] == '\r')) {
             start++;
@@ -102,7 +102,7 @@ char *crux_format_source(const char *source) {
         } else {
             consecutive_blanks = 0;
 
-            // Règle Crux : si `} else ...` sur la même ligne, séparer sur deux lignes
+            // Crux rule: if `} else ...` is on the same line, split onto two lines
             if (tlen > 5 && trimmed[0] == '}') {
                 size_t k = 1;
                 while (k < tlen && (trimmed[k] == ' ' || trimmed[k] == '\t')) k++;
@@ -145,7 +145,7 @@ char *crux_format_source(const char *source) {
         p = nl + 1;
     }
 
-    // Supprime les lignes vides finales superflues (garde exactement un '\n')
+    // Strip trailing blank lines (keep exactly one '\n')
     while (out.len > 1 && out.data[out.len - 1] == '\n' && out.data[out.len - 2] == '\n') {
         out.data[--out.len] = '\0';
     }

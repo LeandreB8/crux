@@ -17,7 +17,7 @@
 #include <unistd.h>
 
 // =========================================================================
-// Tampon dynamique pour construire les réponses JSON proprement
+// Dynamic buffer for building JSON responses cleanly
 // =========================================================================
 
 typedef struct {
@@ -26,7 +26,7 @@ typedef struct {
     size_t cap;
 } StrBuf;
 
-// Ajoute `n` octets à un StrBuf.
+// Appends `n` bytes to a StrBuf.
 static void sb_append_n(StrBuf *sb, const char *s, size_t n) {
     if (sb->len + n + 1 > sb->cap) {
         size_t ncap = (sb->cap == 0) ? 256 : sb->cap * 2;
@@ -39,12 +39,12 @@ static void sb_append_n(StrBuf *sb, const char *s, size_t n) {
     sb->data[sb->len] = '\0';
 }
 
-// Ajoute une chaîne C terminée par '\0' à un StrBuf.
+// Appends a NUL-terminated C string to a StrBuf.
 static void sb_append(StrBuf *sb, const char *s) {
     sb_append_n(sb, s, strlen(s));
 }
 
-// Ajoute une chaîne échappée JSON (sans les guillemets externes) à un StrBuf.
+// Appends a JSON-escaped string (without outer quotes) to a StrBuf.
 static void sb_append_json_escaped(StrBuf *sb, const char *s, size_t len) {
     for (size_t i = 0; i < len; i++) {
         unsigned char c = (unsigned char)s[i];
@@ -57,7 +57,7 @@ static void sb_append_json_escaped(StrBuf *sb, const char *s, size_t len) {
     }
 }
 
-// Libère un StrBuf.
+// Frees a StrBuf.
 static void sb_free(StrBuf *sb) {
     free(sb->data);
     sb->data = NULL;
@@ -66,10 +66,10 @@ static void sb_free(StrBuf *sb) {
 }
 
 // =========================================================================
-// Transport LSP (en-têtes Content-Length sur stdin/stdout)
+// LSP transport (Content-Length headers over stdin/stdout)
 // =========================================================================
 
-// Lit un message JSON-RPC complet depuis stdin (NULL sur EOF).
+// Reads a complete JSON-RPC message from stdin (NULL on EOF).
 static char *lsp_read_message(void) {
     char line[512];
     size_t content_length = 0;
@@ -100,7 +100,7 @@ static char *lsp_read_message(void) {
     return body;
 }
 
-// Envoie un message JSON-RPC complet sur stdout avec son en-tête Content-Length.
+// Sends a complete JSON-RPC message to stdout with its Content-Length header.
 static void lsp_send_message(const char *json) {
     size_t len = strlen(json);
     fprintf(stdout, "Content-Length: %zu\r\n\r\n%s", len, json);
@@ -108,10 +108,10 @@ static void lsp_send_message(const char *json) {
 }
 
 // =========================================================================
-// Mini extracteurs JSON (pour method, id, uri, text, line, character)
+// Minimal JSON extractors (for method, id, uri, text, line, character)
 // =========================================================================
 
-// Extrait et dé-échappe la valeur chaîne associée à `"key": "..."` dans `json`.
+// Extracts and unescapes the string value for `"key": "..."` in `json`.
 static char *json_extract_string(const char *json, const char *key) {
     char pat[128];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
@@ -147,7 +147,7 @@ static char *json_extract_string(const char *json, const char *key) {
     return sb.data;
 }
 
-// Extrait un entier associé à `"key": 123` dans `json` (renvoie `fallback` si absent).
+// Extracts an integer for `"key": 123` in `json` (returns `fallback` if absent).
 static long json_extract_int(const char *json, const char *key, long fallback) {
     char pat[128];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
@@ -162,7 +162,7 @@ static long json_extract_int(const char *json, const char *key, long fallback) {
 }
 
 // =========================================================================
-// Stockage des documents ouverts en mémoire
+// In-memory storage for open documents
 // =========================================================================
 
 typedef struct {
@@ -175,7 +175,7 @@ typedef struct {
     size_t count;
 } LspState;
 
-// Met à jour ou ajoute un document ouvert dans l'état du serveur.
+// Updates or adds an open document in the server state.
 static void lsp_set_doc(LspState *st, const char *uri, const char *text) {
     for (size_t i = 0; i < st->count; i++) {
         if (strcmp(st->docs[i].uri, uri) == 0) {
@@ -190,7 +190,7 @@ static void lsp_set_doc(LspState *st, const char *uri, const char *text) {
     st->count++;
 }
 
-// Recherche le texte courant d'un document par son URI.
+// Looks up the current text of a document by its URI.
 static const char *lsp_get_doc(const LspState *st, const char *uri) {
     for (size_t i = 0; i < st->count; i++) {
         if (strcmp(st->docs[i].uri, uri) == 0) {
@@ -201,10 +201,10 @@ static const char *lsp_get_doc(const LspState *st, const char *uri) {
 }
 
 // =========================================================================
-// Diagnostics temps réel via notre vrai Lexer -> Parser -> Sema
+// Real-time diagnostics via the real Lexer -> Parser -> Sema pipeline
 // =========================================================================
 
-// Analyse `source` en capturant stderr, puis publie `textDocument/publishDiagnostics`.
+// Analyzes `source` while capturing stderr, then publishes `textDocument/publishDiagnostics`.
 static void lsp_publish_diagnostics(const char *uri, const char *source) {
     int pipefd[2];
     if (pipe(pipefd) != 0) {
@@ -232,7 +232,7 @@ static void lsp_publish_diagnostics(const char *uri, const char *source) {
     dup2(saved_stderr, STDERR_FILENO);
     close(saved_stderr);
 
-    // Lire tout ce que Parser/Sema a écrit sur stderr
+    // Read everything Parser/Sema wrote to stderr
     StrBuf err_buf = {0};
     char tmp[512];
     ssize_t nread;
@@ -241,7 +241,7 @@ static void lsp_publish_diagnostics(const char *uri, const char *source) {
     }
     close(pipefd[0]);
 
-    // Construire la notification LSP `textDocument/publishDiagnostics`
+    // Build the LSP `textDocument/publishDiagnostics` notification
     StrBuf msg = {0};
     sb_append(&msg, "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"");
     sb_append_json_escaped(&msg, uri, strlen(uri));
@@ -253,7 +253,7 @@ static void lsp_publish_diagnostics(const char *uri, const char *source) {
         while (*p != '\0') {
             const char *nl = strchr(p, '\n');
             size_t len = (nl != NULL) ? (size_t)(nl - p) : strlen(p);
-            // Format attendu : `buffer.crx:<line>:<col>: <message>`
+            // Expected format: `buffer.crx:<line>:<col>: <message>`
             if (len > 11 && strncmp(p, "buffer.crx:", 11) == 0) {
                 const char *q = p + 11;
                 long line = strtol(q, (char **)&q, 10);
@@ -303,10 +303,10 @@ static void lsp_publish_diagnostics(const char *uri, const char *source) {
 }
 
 // =========================================================================
-// Autocomplétion contextuelle (`textDocument/completion`)
+// Context-aware autocompletion (`textDocument/completion`)
 // =========================================================================
 
-// Ajoute un élément de complétion JSON dans `sb`.
+// Appends a JSON completion item to `sb`.
 static void add_comp_item(StrBuf *sb, bool *first, const char *label, size_t label_len,
                           int kind, const char *detail) {
     if (!*first) sb_append(sb, ",");
@@ -320,7 +320,7 @@ static void add_comp_item(StrBuf *sb, bool *first, const char *label, size_t lab
     sb_append(sb, "\"}");
 }
 
-// Extrait l'identifiant juste avant un `.` à la position `(target_line, target_col)` (0-indexés).
+// Extracts the identifier immediately before a `.` at `(target_line, target_col)` (0-indexed).
 static bool get_dot_prefix(const char *src, long target_line, long target_col,
                            char *out_ident, size_t out_sz) {
     const char *p = src;
@@ -335,13 +335,13 @@ static bool get_dot_prefix(const char *src, long target_line, long target_col,
         p++;
         col++;
     }
-    // Recule sur le préfixe éventuel en cours de frappe après le '.'
+    // Step back over any prefix currently being typed after '.'
     const char *q = p;
     while (q > line_start && (isalnum((unsigned char)q[-1]) || q[-1] == '_')) q--;
     if (q <= line_start || q[-1] != '.') {
         return false;
     }
-    q--; // avant le '.'
+    q--; // before '.'
     const char *id_end = q;
     while (q > line_start && (isalnum((unsigned char)q[-1]) || q[-1] == '_')) q--;
     size_t len = (size_t)(id_end - q);
@@ -351,7 +351,7 @@ static bool get_dot_prefix(const char *src, long target_line, long target_col,
     return true;
 }
 
-// Répond à `textDocument/completion` en proposant types, mots-clés, symboles et membres.
+// Handles `textDocument/completion` by suggesting types, keywords, symbols, and members.
 static void lsp_handle_completion(long id, const char *source, long line, long col) {
     StrBuf resp = {0};
     char head[128];
@@ -363,7 +363,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
     arena_init(&arena, 0);
     Program *prog = NULL;
     if (source != NULL) {
-        // Parse silencieusement (stderr redirigé vers /dev/null)
+        // Parse silently (stderr redirected to /dev/null)
         int devnull = open("/dev/null", O_WRONLY);
         int saved = dup(STDERR_FILENO);
         if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
@@ -383,7 +383,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
         } else {
             bool matched_symbol = false;
             if (prog != NULL) {
-                // Est-ce un nom d'enum ? -> proposer ses variantes
+                // Is it an enum name? -> suggest its variants
                 for (size_t i = 0; i < prog->enum_count; i++) {
                     Token en = prog->enums[i]->name;
                     if (strlen(dot_obj) == en.length && memcmp(dot_obj, en.start, en.length) == 0) {
@@ -395,7 +395,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
                         break;
                     }
                 }
-                // Est-ce un nom de type ? -> proposer membres static + introspection
+                // Is it a type name? -> suggest static members + introspection
                 for (size_t i = 0; !matched_symbol && i < prog->type_count; i++) {
                     Token tn = prog->types[i]->name;
                     if (strlen(dot_obj) == tn.length && memcmp(dot_obj, tn.start, tn.length) == 0) {
@@ -421,7 +421,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
                 }
             }
             if (!matched_symbol) {
-                // Propriétés et méthodes communes (String, collections, types du fichier)
+                // Common properties and methods (String, collections, file types)
                 add_comp_item(&resp, &first, "len", 3, 10, "u64 (String / collection)");
                 add_comp_item(&resp, &first, "cstr", 4, 10, "*u8 (zero-copy C string)");
                 add_comp_item(&resp, &first, "contains", 8, 2, "String.contains(sub) -> bool");
@@ -461,7 +461,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
             }
         }
     } else {
-        // Complétion générale : types primitifs, collections, mots-clés, built-ins et symboles
+        // General completion: primitive types, collections, keywords, built-ins, and symbols
         static const char *PRIMS[] = {
             "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
             "f32", "f64", "bool", "char", "void", "String",
@@ -510,7 +510,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
     sb_free(&resp);
 }
 
-// Extrait l'identifiant sous le curseur `(target_line, target_col)`.
+// Extracts the identifier under the cursor at `(target_line, target_col)`.
 static bool get_word_at(const char *src, long target_line, long target_col,
                         char *out, size_t out_sz) {
     const char *p = src;
@@ -531,7 +531,7 @@ static bool get_word_at(const char *src, long target_line, long target_col,
     while (*e != '\0' && (isalnum((unsigned char)*e) || *e == '_')) e++;
     size_t len = (size_t)(e - s);
     if (len == 0) {
-        // Permet aussi le hover sur les modificateurs préfixes `?`, `!`, `*`
+        // Also allow hover on prefix modifiers `?`, `!`, `*`
         if (*p == '?' || *p == '!' || *p == '*') {
             out[0] = *p;
             out[1] = '\0';
@@ -550,7 +550,7 @@ static bool get_word_at(const char *src, long target_line, long target_col,
     return true;
 }
 
-// Formate un TypeExpr syntaxique dans un StrBuf (pour affichage riche dans le Hover).
+// Formats a syntactic TypeExpr into a StrBuf (for rich Hover display).
 static void sb_append_type_expr(StrBuf *sb, const TypeExpr *t) {
     if (t == NULL) { sb_append(sb, "?"); return; }
     switch (t->kind) {
@@ -581,7 +581,7 @@ static void sb_append_type_expr(StrBuf *sb, const TypeExpr *t) {
     }
 }
 
-// Cherche une déclaration locale `var`/`const` portant le nom `word` dans un Stmt.
+// Searches for a local `var`/`const` declaration named `word` inside a Stmt.
 static bool find_var_decl_in_stmt(const Stmt *stmt, const char *word, StrBuf *out) {
     if (stmt == NULL) return false;
     switch (stmt->kind) {
@@ -639,7 +639,7 @@ static bool find_var_decl_in_stmt(const Stmt *stmt, const char *word, StrBuf *ou
     }
 }
 
-// Formate une signature `op Ret nom(Type p1, ...)` dans `out`.
+// Formats an `op Ret name(Type p1, ...)` signature into `out`.
 static void sb_append_op_sig(StrBuf *out, const OpDecl *op) {
     if (op->is_extern) sb_append(out, "extern \"C\" ");
     sb_append(out, "op ");
@@ -659,7 +659,7 @@ static void sb_append_op_sig(StrBuf *out, const OpDecl *op) {
     sb_append(out, ")");
 }
 
-// Répond à `textDocument/hover` avec une documentation riche pour tout mot-clé, type ou symbole.
+// Handles `textDocument/hover` with rich documentation for any keyword, type, or symbol.
 static void lsp_handle_hover(long id, const char *source, long line, long col) {
     char word[128];
     if (source == NULL || !get_word_at(source, line, col, word, sizeof(word))) {
@@ -672,7 +672,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
     StrBuf sig = {0};
     const char *doc = NULL;
 
-    // 1. Documentation des mots-clés, types primitifs, collections et built-ins
+    // 1. Documentation for keywords, primitive types, collections, and built-ins
     static const struct { const char *kw; const char *code; const char *desc; } DOCS[] = {
         { "?",          "modifier ?T / ?*T",        "Optional type (Null-Safety): holds a value of type `T` or `none`. Unwrap safely with `else`." },
         { "!",          "modifier !T / op !",       "Fallible return type `!T` (handled with `catch err { ... }`), or boolean negation `!cond`." },
@@ -735,7 +735,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
         }
     }
 
-    // 2. Sinon, chercher dans les symboles déclarés dans le fichier (op, type, enum, mixin, variables)
+    // 2. Otherwise, search symbols declared in the file (op, type, enum, mixin, variables)
     if (sig.len == 0) {
         Arena arena;
         arena_init(&arena, 0);
@@ -821,7 +821,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
                 sb_append_n(&sig, mx->name.start, mx->name.length);
             }
         }
-        // Paramètres et variables locales dans les fonctions `op`
+        // Parameters and local variables in `op` functions
         for (size_t i = 0; sig.len == 0 && i < prog->op_count; i++) {
             const OpDecl *op = prog->ops[i];
             for (size_t p = 0; sig.len == 0 && p < op->param_count; p++) {
@@ -837,7 +837,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
                 find_var_decl_in_stmt(op->body, word, &sig);
             }
         }
-        // Paramètres et variables locales dans les constructeurs et méthodes de `type`
+        // Parameters and local variables in `type` constructors and methods
         for (size_t i = 0; sig.len == 0 && i < prog->type_count; i++) {
             const TypeDecl *td = prog->types[i];
             if (td->ctor != NULL) {
@@ -895,7 +895,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
     sb_free(&sig);
 }
 
-// Répond à `textDocument/definition` (Ctrl+Clic) pour sauter à la déclaration d'un symbole.
+// Handles `textDocument/definition` (Ctrl+Click) to jump to a symbol's declaration.
 static void lsp_handle_definition(long id, const char *uri, const char *source, long line, long col) {
     char word[128];
     if (source == NULL || uri == NULL || !get_word_at(source, line, col, word, sizeof(word))) {
@@ -967,7 +967,7 @@ static void lsp_handle_definition(long id, const char *uri, const char *source, 
     sb_free(&resp);
 }
 
-// Ajoute un symbole DocumentSymbol (Outline) au tampon JSON.
+// Appends a DocumentSymbol (Outline) entry to the JSON buffer.
 static void add_doc_symbol(StrBuf *sb, bool *first, const char *name, size_t nlen, int kind, int line) {
     if (!*first) sb_append(sb, ",");
     *first = false;
@@ -983,7 +983,7 @@ static void add_doc_symbol(StrBuf *sb, bool *first, const char *name, size_t nle
     sb_append(sb, tail);
 }
 
-// Répond à `textDocument/documentSymbol` (Outline VS Code).
+// Handles `textDocument/documentSymbol` (VS Code Outline).
 static void lsp_handle_document_symbol(long id, const char *source) {
     StrBuf resp = {0};
     char head[128];
@@ -1027,7 +1027,7 @@ static void lsp_handle_document_symbol(long id, const char *source) {
     sb_free(&resp);
 }
 
-// Répond à `textDocument/signatureHelp` (affiche les paramètres pendant la frappe de `foo(`).
+// Handles `textDocument/signatureHelp` (shows parameters while typing `foo(`).
 static void lsp_handle_signature_help(long id, const char *source, long line, long col) {
     if (source == NULL) {
         char null_resp[96];
@@ -1036,7 +1036,7 @@ static void lsp_handle_signature_help(long id, const char *source, long line, lo
         return;
     }
 
-    // Remonter depuis le curseur jusqu'à la '(' englobante en comptant les virgules
+    // Walk backward from the cursor to the enclosing '(' while counting commas
     const char *p = source;
     long cur_line = 0;
     while (*p != '\0' && cur_line < line) {
@@ -1067,7 +1067,7 @@ static void lsp_handle_signature_help(long id, const char *source, long line, lo
         return;
     }
 
-    // Extraire le nom de la fonction juste avant '('
+    // Extract the function name immediately before '('
     const char *id_end = q;
     while (id_end > line_start && id_end[-1] == ' ') id_end--;
     const char *id_start = id_end;
@@ -1157,7 +1157,7 @@ static void lsp_handle_signature_help(long id, const char *source, long line, lo
     sb_free(&sig);
 }
 
-// Répond à `textDocument/formatting` en renvoyant le document formaté par `crux_format_source`.
+// Handles `textDocument/formatting` by returning the document formatted by `crux_format_source`.
 static void lsp_handle_formatting(long id, const char *source) {
     if (source == NULL) {
         char empty[96];
@@ -1166,7 +1166,7 @@ static void lsp_handle_formatting(long id, const char *source) {
         return;
     }
     char *formatted = crux_format_source(source);
-    // Compter les lignes du document original pour couvrir tout le fichier
+    // Count lines in the original document to cover the entire file
     long line_count = 1;
     for (const char *p = source; *p != '\0'; p++) {
         if (*p == '\n') line_count++;
@@ -1187,7 +1187,7 @@ static void lsp_handle_formatting(long id, const char *source) {
 }
 
 // =========================================================================
-// Boucle principale du serveur LSP (`crux lsp`)
+// Main loop of the LSP server (`crux lsp`)
 // =========================================================================
 
 int lsp_run_server(void) {

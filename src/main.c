@@ -33,8 +33,8 @@ static void print_usage(void) {
     printf("  crux --version                      Show Crux compiler version\n");
 }
 
-// Lit un fichier entier en mémoire dans un buffer terminé par '\0'.
-// L'appelant doit libérer le pointeur retourné avec free().
+// Reads an entire file into a null-terminated memory buffer.
+// The caller must free the returned pointer with free().
 static char *read_file(const char *path) {
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
@@ -66,7 +66,7 @@ static char *read_file(const char *path) {
     return buffer;
 }
 
-// Exécute la commande `crux lex <fichier.crx>` et affiche chaque token lu.
+// Runs the `crux lex <file.crx>` command and prints each scanned token.
 static int run_lex_command(const char *path) {
     char *source = read_file(path);
     if (source == NULL) {
@@ -105,7 +105,7 @@ static int run_lex_command(const char *path) {
 }
 
 // =========================================================================
-// Chargeur multi-fichiers (`import "foo.crx"` / `import foo`) avec déduplication
+// Multi-file loader (`import "foo.crx"` / `import foo`) with deduplication
 // =========================================================================
 
 typedef struct {
@@ -127,7 +127,7 @@ typedef struct {
     bool had_error;
 } ModuleLoader;
 
-// Vérifie si un chemin canonique a déjà été chargé (évite doublons et cycles d'import).
+// Checks whether a canonical path has already been loaded (avoids duplicates and import cycles).
 static bool loader_already_loaded(const ModuleLoader *ml, const char *canon_path) {
     for (size_t i = 0; i < ml->loaded_count; i++) {
         if (strcmp(ml->loaded_paths[i], canon_path) == 0) {
@@ -137,10 +137,10 @@ static bool loader_already_loaded(const ModuleLoader *ml, const char *canon_path
     return false;
 }
 
-// Résout le chemin d'un module de la bibliothèque standard (`std/<subpath>`).
-// Ordre de recherche : $CRUX_STD_PATH, puis <dossier_de_crux>/std, puis ./std.
+// Resolves the path of a standard library module (`std/<subpath>`).
+// Search order: $CRUX_STD_PATH, then <crux_dir>/std, then ./std.
 static bool resolve_std_module_path(const char *subpath, char *out, size_t out_cap) {
-    // 1. Variable d'environnement CRUX_STD_PATH
+    // 1. CRUX_STD_PATH environment variable
     const char *env_std = getenv("CRUX_STD_PATH");
     if (env_std != NULL && env_std[0] != '\0') {
         snprintf(out, out_cap, "%s/%s", env_std, subpath);
@@ -149,7 +149,7 @@ static bool resolve_std_module_path(const char *subpath, char *out, size_t out_c
         }
     }
 
-    // 2. Dossier `std/` à côté de l'exécutable `crux`
+    // 2. `std/` directory next to the `crux` executable
     char exe_path[PATH_MAX];
     ssize_t exe_len = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
     if (exe_len > 0) {
@@ -164,7 +164,7 @@ static bool resolve_std_module_path(const char *subpath, char *out, size_t out_c
         }
     }
 
-    // 3. Fallback dans le répertoire courant `./std/`
+    // 3. Fallback in the current working directory `./std/`
     snprintf(out, out_cap, "std/%s", subpath);
     if (access(out, R_OK) == 0) {
         return true;
@@ -172,7 +172,7 @@ static bool resolve_std_module_path(const char *subpath, char *out, size_t out_c
     return false;
 }
 
-// Charge un fichier `.crx` et tous ses `import` récursivement.
+// Loads a `.crx` file and all of its `import`s recursively.
 static void loader_load_file(ModuleLoader *ml, const char *path) {
     char *canon = realpath(path, NULL);
     if (canon == NULL) {
@@ -203,7 +203,7 @@ static void loader_load_file(ModuleLoader *ml, const char *path) {
         return;
     }
 
-    // Extraire le dossier du fichier courant pour résoudre les imports relatifs
+    // Extract the current file's directory to resolve relative imports
     const char *last_slash = strrchr(canon, '/');
     size_t dir_len = (last_slash != NULL) ? (size_t)(last_slash - canon) : 0;
 
@@ -232,7 +232,7 @@ static void loader_load_file(ModuleLoader *ml, const char *path) {
         loader_load_file(ml, full);
     }
 
-    // Fusionne toutes les déclarations du module dans le programme unifié
+    // Merge all module declarations into the unified program
     if (mod->enum_count > 0) {
         ml->enums = (EnumDecl **)realloc(ml->enums, (ml->enum_count + mod->enum_count) * sizeof(EnumDecl *));
         memcpy(ml->enums + ml->enum_count, mod->enums, mod->enum_count * sizeof(EnumDecl *));
@@ -260,7 +260,7 @@ static void loader_load_file(ModuleLoader *ml, const char *path) {
     }
 }
 
-// Charge un fichier Crux et tous ses imports dans un Program unifié.
+// Loads a Crux file and all its imports into a unified Program.
 static Program *load_program_with_imports(const char *path, Arena *arena,
                                           char ***out_sources, size_t *out_src_count,
                                           bool *had_error) {
@@ -313,7 +313,7 @@ static Program *load_program_with_imports(const char *path, Arena *arena,
     return prog;
 }
 
-// Libère tous les buffers sources alloués par `load_program_with_imports`.
+// Frees all source buffers allocated by `load_program_with_imports`.
 static void free_loaded_sources(char **sources, size_t count) {
     for (size_t i = 0; i < count; i++) {
         free(sources[i]);
@@ -321,7 +321,7 @@ static void free_loaded_sources(char **sources, size_t count) {
     free(sources);
 }
 
-// Exécute la commande `crux parse <fichier.crx>` et affiche l'AST généré.
+// Runs `crux parse <file.crx>` and prints the generated AST.
 static int run_parse_command(const char *path) {
     Arena arena;
     arena_init(&arena, 0);
@@ -340,7 +340,7 @@ static int run_parse_command(const char *path) {
     return had_error ? 1 : 0;
 }
 
-// Exécute la commande `crux check <fichier.crx>` (Lexer + Parser + Type Checker).
+// Runs `crux check <file.crx>` (Lexer + Parser + Type Checker).
 static int run_check_command(const char *path) {
     Arena arena;
     arena_init(&arena, 0);
@@ -364,7 +364,7 @@ static int run_check_command(const char *path) {
     return ok ? 0 : 1;
 }
 
-// Exécute la commande `crux emit-c <fichier.crx>` et imprime le C11 généré sur stdout.
+// Runs `crux emit-c <file.crx>` and prints the generated C11 code to stdout.
 static int run_emit_c_command(const char *path) {
     Arena arena;
     arena_init(&arena, 0);
@@ -384,7 +384,7 @@ static int run_emit_c_command(const char *path) {
     return ok ? 0 : 1;
 }
 
-// Calcule le nom du binaire de sortie en retirant l'extension `.crx` si présente.
+// Computes the output binary path by stripping the `.crx` extension if present.
 static void make_output_binary_path(const char *crx_path, char *out_buf, size_t out_size) {
     size_t len = strlen(crx_path);
     if (len > 4 && strcmp(crx_path + len - 4, ".crx") == 0) {
@@ -394,10 +394,10 @@ static void make_output_binary_path(const char *crx_path, char *out_buf, size_t 
     }
 }
 
-// Pipeline complet : Lexer -> Parser (+ imports) -> Sema -> Codegen C -> gcc.
-// Si `run_after` vaut true, exécute le binaire puis supprime le binaire temporaire.
-// Si `release` vaut true, active `-O3 -march=native -flto -DNDEBUG`.
-// `extra_argv` permet de passer des options linker C (ex: -lm, -lsqlite3, lib.o).
+// Full pipeline: Lexer -> Parser (+ imports) -> Sema -> Codegen C -> gcc.
+// If `run_after` is true, runs the binary and then removes the temporary binary.
+// If `release` is true, enables `-O3 -march=native -flto -DNDEBUG`.
+// `extra_argv` forwards extra C linker flags (e.g. -lm, -lsqlite3, lib.o).
 static int run_build_or_run_command(const char *path, bool run_after, bool release,
                                     int extra_argc, char **extra_argv) {
     Arena arena;
@@ -435,7 +435,7 @@ static int run_build_or_run_command(const char *path, bool run_after, bool relea
     codegen_emit_c(program, c_file);
     fclose(c_file);
 
-    // Appelle gcc silencieusement pour produire le binaire natif optimisé
+    // Invoke gcc to produce the optimized native binary
     const char *opt_flags = release
         ? "-O3 -march=native -flto -DNDEBUG"
         : "-O2";
@@ -467,7 +467,7 @@ static int run_build_or_run_command(const char *path, bool run_after, bool relea
         return 0;
     }
 
-    // Exécute le binaire compilé puis nettoie le fichier temporaire
+    // Run the compiled binary and clean up the temporary file
     char run_cmd[600];
     snprintf(run_cmd, sizeof(run_cmd), "\"%s\"", bin_path);
     int run_status = system(run_cmd);
@@ -475,7 +475,7 @@ static int run_build_or_run_command(const char *path, bool run_after, bool relea
     return (run_status == 0) ? 0 : 1;
 }
 
-// Formate un fichier `.crx` en place avec `crux fmt <fichier.crx>`.
+// Formats a `.crx` file in place with `crux fmt <file.crx>`.
 static int run_fmt_command(const char *path) {
     char *source = read_file(path);
     if (source == NULL) {
@@ -496,7 +496,7 @@ static int run_fmt_command(const char *path) {
     return 0;
 }
 
-// Point d'entrée principal du CLI `crux`.
+// Main entry point for the `crux` CLI.
 int main(int argc, char **argv) {
     if (argc < 2) {
         print_usage();

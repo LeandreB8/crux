@@ -6,8 +6,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-// Traduit un AST Crux validé (par sema.c) en code C11 propre dans le flux `out`.
-// Renvoie true en cas de succès.
+// Translates a validated Crux AST (from sema.c) into clean C11 code in `out`.
+// Returns true on success.
 bool codegen_emit_c(const Program *program, FILE *out);
 
 #endif // CRUX_CODEGEN_H

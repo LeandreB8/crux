@@ -2,19 +2,19 @@
 
 #include <stdio.h>
 
-// Affiche `indent` niveaux d'espaces (2 espaces par niveau).
+// Prints `indent` levels of spaces (2 spaces per level).
 static void print_indent(int indent) {
     for (int i = 0; i < indent; i++) {
         printf("  ");
     }
 }
 
-// Affiche un Token en utilisant sa tranche source (sans '\0' requis).
+// Prints a Token using its source slice (no null terminator required).
 static void print_token(Token tok) {
     printf("%.*s", (int)tok.length, tok.start);
 }
 
-// Affiche un type syntaxique (ex: *i32, ?i32, !String, List<String>).
+// Prints a syntactic type (e.g. *i32, ?i32, !String, List<String>).
 static void print_type(const TypeExpr *type) {
     if (type == NULL) {
         printf("<null-type>");
@@ -51,7 +51,7 @@ static void print_type(const TypeExpr *type) {
     }
 }
 
-// Affiche récursivement une expression avec indentation.
+// Recursively prints an expression with indentation.
 static void print_expr(const Expr *expr, int indent) {
     if (expr == NULL) {
         print_indent(indent);
@@ -155,7 +155,7 @@ static void print_expr(const Expr *expr, int indent) {
     }
 }
 
-// Affiche récursivement une instruction (statement) avec indentation.
+// Recursively prints a statement with indentation.
 static void print_stmt(const Stmt *stmt, int indent) {
     if (stmt == NULL) {
         return;
@@ -283,7 +283,7 @@ static void print_stmt(const Stmt *stmt, int indent) {
     }
 }
 
-// Affiche une déclaration d'`enum` et ses variantes.
+// Prints an `enum` declaration and its variants.
 static void print_enum_decl(const EnumDecl *en, int indent) {
     print_indent(indent);
     printf("EnumDecl ");
@@ -298,7 +298,7 @@ static void print_enum_decl(const EnumDecl *en, int indent) {
     printf(" }\n");
 }
 
-// Affiche la signature et le corps d'une déclaration `op`.
+// Prints the signature and body of an `op` declaration.
 static void print_op_decl(const OpDecl *op, int indent) {
     print_indent(indent);
     printf("%s ", op->is_extern ? "ExternOpDecl" : "OpDecl");
@@ -323,7 +323,7 @@ static void print_op_decl(const OpDecl *op, int indent) {
     }
 }
 
-// Affiche une déclaration de `mixin` (champs et méthodes).
+// Prints a `mixin` declaration (fields and methods).
 static void print_mixin_decl(const MixinDecl *mx, int indent) {
     print_indent(indent);
     printf("MixinDecl ");
@@ -345,7 +345,7 @@ static void print_mixin_decl(const MixinDecl *mx, int indent) {
     }
 }
 
-// Affiche une déclaration de `type` (champs, constructeur, méthodes).
+// Prints a `type` declaration (fields, constructor, methods).
 static void print_type_decl(const TypeDecl *td, int indent) {
     print_indent(indent);
     printf("TypeDecl ");
@@ -376,7 +376,7 @@ static void print_type_decl(const TypeDecl *td, int indent) {
     }
 }
 
-// Affiche une déclaration d'extension `extend Type { ... }`.
+// Prints an `extend Type { ... }` extension declaration.
 static void print_extend_decl(const ExtendDecl *ext, int indent) {
     print_indent(indent);
     printf("ExtendDecl ");
@@ -387,7 +387,7 @@ static void print_extend_decl(const ExtendDecl *ext, int indent) {
     }
 }
 
-// Affiche l'AST complet d'un programme Crux.
+// Prints the full AST of a Crux program.
 void ast_print_program(const Program *program) {
     if (program->enum_count > 0 || program->mixin_count > 0 ||
         program->type_count > 0 || program->extend_count > 0 || program->import_count > 0) {

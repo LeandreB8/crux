@@ -11,9 +11,9 @@ typedef struct Expr Expr;
 typedef struct Stmt Stmt;
 typedef struct SemaType SemaType;
 
-// Catégorie d'un type résolu par l'analyseur sémantique (sema.c).
+// Kind of a type resolved by the semantic analyzer (sema.c).
 typedef enum {
-    STYPE_ERROR = 0,    // Sentinel pour éviter les erreurs en cascade
+    STYPE_ERROR = 0,    // Sentinel to avoid cascading errors
     STYPE_VOID,
     STYPE_BOOL,
     STYPE_CHAR,
@@ -28,33 +28,33 @@ typedef enum {
     STYPE_F32,
     STYPE_F64,
     STYPE_STRING,
-    STYPE_INT_UNTYPED,  // Littéral entier (ex: 42), s'adapte à tout type entier
-    STYPE_FLOAT_UNTYPED,// Littéral flottant (ex: 3.14), s'adapte à f32 ou f64
-    STYPE_NONE,         // Littéral `none`, compatible uniquement avec ?T
-    STYPE_ERROR_VAL,    // Valeur d'erreur (`error("...")` ou variable `err` d'un catch)
-    STYPE_POINTER,      // *T (inner pointe vers T)
-    STYPE_OPTIONAL,     // ?T (inner pointe vers T)
-    STYPE_FALLIBLE,     // !T (inner pointe vers T)
-    STYPE_LIST,         // List<T> (inner pointe vers T)
-    STYPE_STACK,        // Stack<T> (inner pointe vers T)
-    STYPE_QUEUE,        // Queue<T> (inner pointe vers T)
+    STYPE_INT_UNTYPED,  // Integer literal (e.g. 42), adapts to any integer type
+    STYPE_FLOAT_UNTYPED,// Float literal (e.g. 3.14), adapts to f32 or f64
+    STYPE_NONE,         // `none` literal, compatible only with ?T
+    STYPE_ERROR_VAL,    // Error value (`error("...")` or `err` variable in a catch)
+    STYPE_POINTER,      // *T (inner points to T)
+    STYPE_OPTIONAL,     // ?T (inner points to T)
+    STYPE_FALLIBLE,     // !T (inner points to T)
+    STYPE_LIST,         // List<T> (inner points to T)
+    STYPE_STACK,        // Stack<T> (inner points to T)
+    STYPE_QUEUE,        // Queue<T> (inner points to T)
     STYPE_DICT,         // Dict<K, V> (inner = K, value_type = V)
     STYPE_SET,          // Set<T> (inner = T)
-    STYPE_ENUM,         // Type énumération nommé (ex: State)
-    STYPE_STRUCT        // Type struct/classe nommé (ex: Player)
+    STYPE_ENUM,         // Named enum type (e.g. State)
+    STYPE_STRUCT        // Named struct/class type (e.g. Player)
 } SemaTypeKind;
 
-// Type résolu récursif (ex: *i32 -> { STYPE_POINTER, inner: STYPE_I32 }).
+// Recursive resolved type (e.g. *i32 -> { STYPE_POINTER, inner: STYPE_I32 }).
 struct SemaType {
     SemaTypeKind kind;
     SemaType *inner;
-    SemaType *value_type; // Second paramètre générique pour Dict<K, V>
-    const char *name;     // Nom du type pour STYPE_ENUM / STYPE_STRUCT (pointe dans le source)
+    SemaType *value_type; // Second generic parameter for Dict<K, V>
+    const char *name;     // Type name for STYPE_ENUM / STYPE_STRUCT (points into source)
     size_t name_len;
 };
 
 // =========================================================================
-// Types syntaxiques (ex: i32, *i32, ?i32, !String, List<String>)
+// Syntactic types (e.g. i32, *i32, ?i32, !String, List<String>)
 // =========================================================================
 
 typedef enum {
@@ -76,12 +76,12 @@ struct TypeExpr {
             TypeExpr **type_args;
             size_t arg_count;
         } generic;
-        struct { TypeExpr *inner; } modifier; // utilisé pour *, ?, !
+        struct { TypeExpr *inner; } modifier; // used for *, ?, !
     } as;
 };
 
 // =========================================================================
-// Expressions (tout ce qui produit une valeur)
+// Expressions (everything that produces a value)
 // =========================================================================
 
 typedef enum {
@@ -91,23 +91,23 @@ typedef enum {
     EXPR_CHAR,
     EXPR_BOOL,
     EXPR_NONE,
-    EXPR_SELF,      // self (référence à l'instance courante dans une méthode/constructeur)
+    EXPR_SELF,      // self (reference to the current instance in a method/constructor)
     EXPR_IDENT,
     EXPR_UNARY,     // -x, !flag, *ptr, &x
     EXPR_BINARY,    // a + b, x == 42, a && b
     EXPR_CALL,      // add(x, y), print("salut\n")
     EXPR_CAST,      // f64(x), i32(y)
-    EXPR_OR_ELSE,   // maybe else 42 (déballage sûr d'un ?T)
-    EXPR_CATCH,     // divide(a, b) catch err { ... } (gestion d'erreur !T)
-    EXPR_MEMBER,    // State.Idle, p.name (accès membre / variante d'enum)
-    EXPR_INDEX,     // list[i] (indexation d'une collection)
+    EXPR_OR_ELSE,   // maybe else 42 (safe unwrapping of a ?T)
+    EXPR_CATCH,     // divide(a, b) catch err { ... } (!T error handling)
+    EXPR_MEMBER,    // State.Idle, p.name (member access / enum variant)
+    EXPR_INDEX,     // list[i] (collection indexing)
     EXPR_GENERIC_NEW, // List<i32>(), Stack<String>(), Queue<i32>()
-    EXPR_INTERP     // "Score: {a + b}\n" (chaîne interpolée)
+    EXPR_INTERP     // "Score: {a + b}\n" (interpolated string)
 } ExprKind;
 
 struct Expr {
     ExprKind kind;
-    SemaType *resolved_type; // Rempli par sema.c lors de l'analyse sémantique
+    SemaType *resolved_type; // Populated by sema.c during semantic analysis
     int line;
     int col;
     union {
@@ -151,12 +151,12 @@ struct Expr {
 };
 
 // =========================================================================
-// Instructions / Statements (tout ce qui exécute une action)
+// Statements (everything that performs an action)
 // =========================================================================
 
 typedef enum {
     STMT_BLOCK,     // { stmt1; stmt2; ... }
-    STMT_MEM,       // mem { ... } (bloc d'arène mémoire)
+    STMT_MEM,       // mem { ... } (memory arena block)
     STMT_VAR_DECL,  // var i32 x = 10  /  const f64 PI = 3.14
     STMT_ASSIGN,    // x = 5, x += 1
     STMT_IF,        // if (cond) { ... } else { ... }
@@ -171,7 +171,7 @@ typedef enum {
     STMT_EXPR       // print("ok\n"), foo(1, 2)
 } StmtKind;
 
-// Une branche `case valeur { ... }` dans une instruction `switch`.
+// A `case value { ... }` branch inside a `switch` statement.
 typedef struct {
     Expr *value;
     Stmt *body;
@@ -197,11 +197,11 @@ struct Stmt {
             bool is_const;
             TypeExpr *type;
             Token name;
-            Expr *init; // peut être NULL si non initialisée
+            Expr *init; // may be NULL if uninitialized
         } var_decl;
 
         struct {
-            Expr *target; // Identifiant (x) ou déréférencement (*ptr)
+            Expr *target; // Identifier (x) or dereference (*ptr)
             TokenKind op; // TOKEN_EQ, TOKEN_PLUS_EQ, TOKEN_MINUS_EQ, ...
             Expr *value;
         } assign;
@@ -209,14 +209,14 @@ struct Stmt {
         struct {
             Expr *condition;
             Stmt *then_branch;
-            Stmt *else_branch; // NULL s'il n'y a pas de else
+            Stmt *else_branch; // NULL if there is no else
         } if_stmt;
 
         struct {
             Expr *subject;
             SwitchCase *cases;
             size_t case_count;
-            Stmt *default_body; // NULL s'il n'y a pas de default
+            Stmt *default_body; // NULL if there is no default
         } switch_stmt;
 
         struct {
@@ -244,7 +244,7 @@ struct Stmt {
         } for_inf;
 
         struct {
-            Expr *value; // NULL pour `return` sans valeur (void)
+            Expr *value; // NULL for `return` without a value (void)
         } return_stmt;
 
         struct {
@@ -254,7 +254,7 @@ struct Stmt {
 };
 
 // =========================================================================
-// Déclarations au niveau fichier (`enum`, `type`, `op`) et Programme complet
+// Top-level declarations (`enum`, `type`, `op`) and full Program
 // =========================================================================
 
 typedef struct {
@@ -268,7 +268,7 @@ typedef struct {
 typedef struct {
     TypeExpr *type;
     Token name;
-    Expr *default_value; // NULL si paramètre obligatoire
+    Expr *default_value; // NULL if required parameter
 } Param;
 
 typedef struct {
@@ -276,32 +276,32 @@ typedef struct {
     Token name;
     Param *params;
     size_t param_count;
-    Stmt *body;     // NULL si `is_extern == true`
-    bool is_extern; // true pour un prototype dans `extern "C" { ... }`
+    Stmt *body;     // NULL if `is_extern == true`
+    bool is_extern; // true for a prototype inside `extern "C" { ... }`
     int line;
     int col;
 } OpDecl;
 
-// Attribut d'un `type` : `[+|-] [static] var|const Type nom [= expr]`
+// Field of a `type`: `[+|-] [static] var|const Type name [= expr]`
 typedef struct {
     bool is_public;
     bool is_static;
     bool is_const;
     TypeExpr *type;
     Token name;
-    Expr *default_init; // NULL si pas de valeur par défaut
+    Expr *default_init; // NULL if no default value
     int line;
     int col;
 } FieldDecl;
 
-// Méthode d'un `type` : `[+|-] [static] op TypeRetour nom(...) { ... }`
+// Method of a `type`: `[+|-] [static] op ReturnType name(...) { ... }`
 typedef struct {
     bool is_public;
     bool is_static;
     OpDecl op;
 } MethodDecl;
 
-// Constructeur d'un `type` : `Nom(Type p1, ...) { ... }`
+// Constructor of a `type`: `Name(Type p1, ...) { ... }`
 typedef struct {
     Param *params;
     size_t param_count;
@@ -310,7 +310,7 @@ typedef struct {
     int col;
 } CtorDecl;
 
-// Déclaration d'un mixin : `mixin Nom { champs, méthodes }`
+// Mixin declaration: `mixin Name { fields, methods }`
 typedef struct {
     Token name;
     FieldDecl *fields;
@@ -321,25 +321,25 @@ typedef struct {
     int col;
 } MixinDecl;
 
-// Déclaration d'une classe/struct : `type Nom [: Parent] { ... }`
+// Class/struct declaration: `type Name [: Parent] { ... }`
 typedef struct {
     Token name;
     bool has_parent;
     Token parent_name;
     Token *uses;
     size_t use_count;
-    bool is_equatable;   // Activé par `use Equatable` ou `use Comparable` (Sema)
-    bool is_comparable;  // Activé par `use Comparable` (Sema)
+    bool is_equatable;   // Enabled by `use Equatable` or `use Comparable` (Sema)
+    bool is_comparable;  // Enabled by `use Comparable` (Sema)
     FieldDecl *fields;
     size_t field_count;
-    CtorDecl *ctor; // NULL si pas de constructeur explicite
+    CtorDecl *ctor; // NULL if no explicit constructor
     MethodDecl *methods;
     size_t method_count;
     int line;
     int col;
 } TypeDecl;
 
-// Déclaration d'une extension de type : `extend i32 { +op bool is_even() { ... } }`
+// Type extension declaration: `extend i32 { +op bool is_even() { ... } }`
 typedef struct {
     TypeExpr *target_type;
     MethodDecl *methods;
@@ -348,10 +348,10 @@ typedef struct {
     int col;
 } ExtendDecl;
 
-// Déclaration d'import de module : `import "math.crx"` ou `import math`
+// Module import declaration: `import "math.crx"` or `import math`
 typedef struct {
     Token path;
-    bool is_string; // true si `"math.crx"`, false si identifiant `math`
+    bool is_string; // true if `"math.crx"`, false if identifier `math`
     int line;
     int col;
 } ImportDecl;
@@ -371,7 +371,7 @@ typedef struct {
     size_t op_count;
 } Program;
 
-// Affiche tout l'AST d'un programme de manière indentée dans la console (debug).
+// Prints the full program AST with indentation to stdout (debug).
 void ast_print_program(const Program *program);
 
 #endif // CRUX_AST_H

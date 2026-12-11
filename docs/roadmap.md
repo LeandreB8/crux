@@ -62,7 +62,7 @@ Crux is built in **functional milestones**: at the end of every version, we have
 
 ## Phase 8 — v0.8: Modern Diagnostics, English Codebase, Generics, Lambdas & Extended `std/`
 - [x] Modern Rust/Clang-style diagnostics (`src/diag.c`): source snippet + `^~~~`, ANSI colors, `help:` hints, Levenshtein *"did you mean"* suggestions, parser panic-mode recovery, error limit, unused-variable warnings + English CLI & LSP
-- [ ] English documentation (`README.md`, `docs/`) and English C comments (`src/`, `runtime/`)
+- [x] English documentation (`README.md`, `docs/`) and English C comments (`src/`, `runtime/`)
 - [ ] User-defined generics (`type Box<T>`, `op T max<T>(T a, T b)`) via monomorphization
 - [ ] Lambdas & function types (`op bool(i32)` / anonymous functions) + VS Code grammar update
 - [ ] Extended standard library: `std/json`, `std/net`, `std/thread`
