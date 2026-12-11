@@ -177,7 +177,7 @@ static Token scan_number(Lexer *lexer, const char *start, int line, int col) {
     if (*start == '0' && (peek(lexer) == 'x' || peek(lexer) == 'X')) {
         advance(lexer);
         if (!isxdigit((unsigned char)peek(lexer))) {
-            return error_token("Littéral hexadécimal invalide (chiffres attendus après 0x)", line, col);
+            return error_token("invalid hexadecimal literal (expected digits after '0x')", line, col);
         }
         while (isxdigit((unsigned char)peek(lexer))) {
             advance(lexer);
@@ -206,7 +206,7 @@ static Token scan_number(Lexer *lexer, const char *start, int line, int col) {
 static Token scan_string(Lexer *lexer, const char *start, int line, int col) {
     while (!is_at_end(lexer) && peek(lexer) != '"') {
         if (peek(lexer) == '\n') {
-            return error_token("Chaîne de caractères non fermée avant la fin de ligne", line, col);
+            return error_token("unterminated string literal before end of line", line, col);
         }
         if (peek(lexer) == '\\' && !is_at_end(lexer)) {
             advance(lexer); // consomme '\'
@@ -219,7 +219,7 @@ static Token scan_string(Lexer *lexer, const char *start, int line, int col) {
     }
 
     if (is_at_end(lexer)) {
-        return error_token("Chaîne de caractères non fermée (fin de fichier)", line, col);
+        return error_token("unterminated string literal at end of file", line, col);
     }
 
     advance(lexer); // consomme le '"' fermant
@@ -229,13 +229,13 @@ static Token scan_string(Lexer *lexer, const char *start, int line, int col) {
 // Lit un littéral caractère entre guillemets simples ('a', '\n').
 static Token scan_char(Lexer *lexer, const char *start, int line, int col) {
     if (is_at_end(lexer) || peek(lexer) == '\n') {
-        return error_token("Littéral char non fermé", line, col);
+        return error_token("unterminated char literal", line, col);
     }
 
     if (peek(lexer) == '\\') {
         advance(lexer);
         if (is_at_end(lexer)) {
-            return error_token("Séquence d'échappement char incomplète", line, col);
+            return error_token("incomplete char escape sequence", line, col);
         }
         advance(lexer);
     } else {
@@ -243,7 +243,7 @@ static Token scan_char(Lexer *lexer, const char *start, int line, int col) {
     }
 
     if (peek(lexer) != '\'') {
-        return error_token("Littéral char invalide (guillemet simple fermant attendu)", line, col);
+        return error_token("invalid char literal (expected closing single quote)", line, col);
     }
 
     advance(lexer); // consomme le '\'' fermant
@@ -387,7 +387,7 @@ Token lexer_next_token(Lexer *lexer) {
                 return make_token(TOKEN_PIPE, start, 1, line, col);
 
             default:
-                return error_token("Caractère inattendu", line, col);
+                return error_token("unexpected character", line, col);
         }
     }
 }

@@ -8,14 +8,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// État du Parser pendant l'analyse syntaxique d'un fichier .crx.
+// Parser state during syntax analysis of a .crx file.
 typedef struct {
-    const char *filename;   // Nom du fichier (pour les messages d'erreur)
-    Token *tokens;          // Tableau de tous les tokens produits par le Lexer
-    size_t count;           // Nombre total de tokens
-    size_t pos;             // Index du token courant
-    Arena *arena;           // Arène utilisée pour allouer tous les nœuds de l'AST
-    bool had_error;         // Vrai si au moins une erreur syntaxique a été rencontrée
+    const char *filename;   // File name (used for diagnostic messages)
+    Token *tokens;          // Flat token array produced by the Lexer
+    size_t count;           // Total number of tokens
+    size_t pos;             // Index of the current token
+    Arena *arena;           // Arena used to allocate all AST nodes
+    bool had_error;         // True if at least one syntax error occurred
+    bool panic_mode;        // Suppresses cascading errors until synchronized
 } Parser;
 
 // Parse tout un fichier source Crux et renvoie son Program (alloué dans `arena`).

@@ -3,6 +3,7 @@
 #include "arena.h"
 #include "ast.h"
 #include "codegen.h"
+#include "diag.h"
 #include "fmt.h"
 #include "lexer.h"
 #include "lsp.h"
@@ -15,21 +16,21 @@
 #include <string.h>
 #include <unistd.h>
 
-#define CRUX_VERSION "0.1.0-dev"
+#define CRUX_VERSION "0.7.0"
 
-// Affiche l'aide et les commandes disponibles du compilateur crux.
+// Prints the CLI usage and available commands.
 static void print_usage(void) {
-    printf("Crux %s - Compilateur du langage Crux (.crx)\n\n", CRUX_VERSION);
+    printf("Crux %s - Compiler for the Crux programming language (.crx)\n\n", CRUX_VERSION);
     printf("Usage:\n");
-    printf("  crux run [--release] <fichier.crx>     Compile et exécute un programme Crux\n");
-    printf("  crux build [--release] <fichier.crx>   Compile un programme Crux en binaire natif\n");
-    printf("  crux check <fichier.crx>   Vérifie la syntaxe et les types sans compiler\n");
-    printf("  crux emit-c <fichier.crx>  Affiche le code C11 généré (debug)\n");
-    printf("  crux lex <fichier.crx>     Affiche les tokens du fichier (debug)\n");
-    printf("  crux parse <fichier.crx>   Affiche l'AST du fichier (debug)\n");
-    printf("  crux fmt <fichier.crx>     Formate le fichier source Crux en place\n");
-    printf("  crux lsp                   Lance le serveur LSP (VS Code / IDE)\n");
-    printf("  crux --version             Affiche la version de Crux\n");
+    printf("  crux run [--release] <file.crx>     Compile and execute a Crux program\n");
+    printf("  crux build [--release] <file.crx>   Compile a Crux program into a native binary\n");
+    printf("  crux check <file.crx>               Check syntax and types without compiling\n");
+    printf("  crux emit-c <file.crx>              Print generated C11 code (debug)\n");
+    printf("  crux lex <file.crx>                 Print tokens for a file (debug)\n");
+    printf("  crux parse <file.crx>               Print AST for a file (debug)\n");
+    printf("  crux fmt <file.crx>                 Format a Crux source file in place\n");
+    printf("  crux lsp                            Start the Language Server (VS Code / IDE)\n");
+    printf("  crux --version                      Show Crux compiler version\n");
 }
 
 // Lit un fichier entier en mémoire dans un buffer terminé par '\0'.

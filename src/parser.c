@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "diag.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,12 +51,75 @@ static void skip_newlines(Parser *p) {
     }
 }
 
-// Affiche une erreur syntaxique avec fichier, ligne et colonne.
+// Reports a syntax error using the diagnostic engine and enters panic mode
+// to prevent cascading errors until the parser synchronizes.
 static void parser_error(Parser *p, Token tok, const char *message) {
+    if (p->panic_mode) {
+        return;
+    }
     p->had_error = true;
-    fprintf(stderr, "%s:%d:%d: erreur syntaxique: %s (trouvé '%.*s')\n",
-            p->filename, tok.line, tok.col, message,
-            (int)tok.length, tok.start);
+    p->panic_mode = true;
+
+    char buf[512];
+    int span = (tok.length > 0 && tok.kind != TOKEN_NEWLINE && tok.kind != TOKEN_EOF)
+               ? (int)tok.length : 1;
+    if (tok.kind == TOKEN_EOF) {
+        snprintf(buf, sizeof(buf), "%s (found end of file)", message);
+    } else if (tok.kind == TOKEN_NEWLINE) {
+        snprintf(buf, sizeof(buf), "%s (found end of line)", message);
+    } else {
+        snprintf(buf, sizeof(buf), "%s (found '%.*s')",
+                 message, (int)tok.length, tok.start);
+    }
+    diag_report(DIAG_ERROR, p->filename, tok.line, tok.col, span, buf, NULL);
+}
+
+// Recovers from a syntax error inside a block by skipping to the next line
+// or statement boundary.
+static void synchronize_stmt(Parser *p) {
+    p->panic_mode = false;
+    while (!check(p, TOKEN_EOF)) {
+        if (check(p, TOKEN_NEWLINE)) {
+            advance(p);
+            return;
+        }
+        switch (peek(p).kind) {
+            case TOKEN_RBRACE:
+            case TOKEN_VAR:
+            case TOKEN_CONST:
+            case TOKEN_IF:
+            case TOKEN_FOR:
+            case TOKEN_SWITCH:
+            case TOKEN_RETURN:
+            case TOKEN_BREAK:
+            case TOKEN_CONTINUE:
+            case TOKEN_MEM:
+                return;
+            default:
+                advance(p);
+                break;
+        }
+    }
+}
+
+// Recovers from a syntax error at top level by skipping to the next declaration.
+static void synchronize_top_level(Parser *p) {
+    p->panic_mode = false;
+    while (!check(p, TOKEN_EOF)) {
+        switch (peek(p).kind) {
+            case TOKEN_IMPORT:
+            case TOKEN_OP:
+            case TOKEN_TYPE:
+            case TOKEN_MIXIN:
+            case TOKEN_EXTEND:
+            case TOKEN_ENUM:
+            case TOKEN_EXTERN:
+                return;
+            default:
+                advance(p);
+                break;
+        }
+    }
 }
 
 // Exige un token de type `kind`, sinon signale une erreur.
@@ -153,7 +217,7 @@ static TypeExpr *parse_type(Parser *p) {
                     }
                 }
             }
-            expect(p, TOKEN_GT, "'>' attendu après les paramètres de type générique");
+            expect(p, TOKEN_GT, "expected '>' after generic type arguments");
 
             TypeExpr *node = (TypeExpr *)arena_alloc(p->arena, sizeof(TypeExpr));
             node->kind = TYPE_GENERIC;
@@ -177,7 +241,7 @@ static TypeExpr *parse_type(Parser *p) {
         return node;
     }
 
-    parser_error(p, tok, "Nom de type attendu");
+    parser_error(p, tok, "expected type name");
     advance(p);
     return NULL;
 }
@@ -295,13 +359,13 @@ static Expr *parse_string_expr(Parser *p, Token tok) {
             }
 
             if (depth != 0) {
-                parser_error(p, tok, "Interpolation '{...}' non refermée par '}' dans la chaîne");
+                parser_error(p, tok, "unterminated '{...}' interpolation in string literal");
                 break;
             }
 
             size_t expr_len = (size_t)(cur - expr_start);
             if (expr_len == 0) {
-                parser_error(p, tok, "Interpolation vide '{}' interdite dans une chaîne");
+                parser_error(p, tok, "empty '{}' interpolation is not allowed in string literal");
             } else {
                 // Copie la sous-expression dans l'arène pour que ses tokens restent valides
                 char *sub_src = (char *)arena_alloc(p->arena, expr_len + 1);
@@ -323,10 +387,11 @@ static Expr *parse_string_expr(Parser *p, Token tok) {
                 sub.pos = 0;
                 sub.arena = p->arena;
                 sub.had_error = sub_err;
+                sub.panic_mode = false;
 
                 Expr *sub_expr = parse_expr(&sub);
                 if (!check(&sub, TOKEN_EOF)) {
-                    parser_error(&sub, peek(&sub), "Fin d'expression attendue dans l'interpolation '{...}'");
+                    parser_error(&sub, peek(&sub), "expected end of expression inside '{...}' interpolation");
                 }
                 if (sub.had_error) {
                     p->had_error = true;
@@ -421,8 +486,8 @@ static Expr *parse_primary(Parser *p) {
              (tok.length == 3 && memcmp(tok.start, "Set", 3) == 0));
         if (is_builtin_generic && peek_at(p, 1).kind == TOKEN_LT) {
             TypeExpr *gtype = parse_type(p);
-            expect(p, TOKEN_LPAREN, "'(' attendu après le type générique");
-            expect(p, TOKEN_RPAREN, "')' attendu après '(' pour instancier la collection");
+            expect(p, TOKEN_LPAREN, "expected '(' after generic type");
+            expect(p, TOKEN_RPAREN, "expected ')' after '(' to instantiate collection");
             Expr *e = new_expr(p, EXPR_GENERIC_NEW, tok);
             e->as.generic_new.type = gtype;
             return e;
@@ -436,9 +501,9 @@ static Expr *parse_primary(Parser *p) {
     // Conversion explicite sur type primitif : ex. f64(x), i32(y)
     if (is_primitive_type(tok.kind) && tok.kind != TOKEN_VOID && peek_at(p, 1).kind == TOKEN_LPAREN) {
         TypeExpr *target = parse_type(p);
-        expect(p, TOKEN_LPAREN, "'(' attendu après le type de conversion");
+        expect(p, TOKEN_LPAREN, "expected '(' after cast type");
         Expr *inner = parse_expr(p);
-        expect(p, TOKEN_RPAREN, "')' attendu après l'expression convertie");
+        expect(p, TOKEN_RPAREN, "expected ')' after cast expression");
 
         Expr *e = new_expr(p, EXPR_CAST, tok);
         e->as.cast.target_type = target;
@@ -449,11 +514,11 @@ static Expr *parse_primary(Parser *p) {
     // Expression entre parenthèses : (a + b)
     if (match(p, TOKEN_LPAREN)) {
         Expr *inner = parse_expr(p);
-        expect(p, TOKEN_RPAREN, "')' attendu après l'expression");
+        expect(p, TOKEN_RPAREN, "expected ')' after expression");
         return inner;
     }
 
-    parser_error(p, tok, "Expression attendue");
+    parser_error(p, tok, "expected expression");
     advance(p);
     return NULL;
 }
@@ -481,7 +546,7 @@ static Expr *parse_call(Parser *p) {
                     }
                 }
             }
-            expect(p, TOKEN_RPAREN, "')' attendu après les arguments de l'appel");
+            expect(p, TOKEN_RPAREN, "expected ')' after call arguments");
 
             Expr *call = new_expr(p, EXPR_CALL, lparen);
             if (expr != NULL) {
@@ -497,7 +562,7 @@ static Expr *parse_call(Parser *p) {
             free(args);
             expr = call;
         } else if (match(p, TOKEN_DOT)) {
-            Token member = expect(p, TOKEN_IDENT, "Nom de membre ou variante attendu après '.'");
+            Token member = expect(p, TOKEN_IDENT, "expected member or variant name after '.'");
             Expr *access = new_expr(p, EXPR_MEMBER, member);
             if (expr != NULL) {
                 access->line = expr->line;
@@ -509,7 +574,7 @@ static Expr *parse_call(Parser *p) {
         } else if (match(p, TOKEN_LBRACKET)) {
             Token lb = peek_at(p, 0);
             Expr *idx = parse_expr(p);
-            expect(p, TOKEN_RBRACKET, "']' attendu après l'index");
+            expect(p, TOKEN_RBRACKET, "expected ']' after index expression");
             Expr *indexing = new_expr(p, EXPR_INDEX, lb);
             if (expr != NULL) {
                 indexing->line = expr->line;
@@ -645,7 +710,7 @@ static Expr *parse_or_else(Parser *p) {
             expr = node;
         } else {
             Token kw = advance(p); // TOKEN_CATCH
-            Token err_name = expect(p, TOKEN_IDENT, "Nom de variable d'erreur attendu après 'catch'");
+            Token err_name = expect(p, TOKEN_IDENT, "expected error variable name after 'catch'");
             skip_newlines(p);
             Stmt *handler = parse_block(p);
             Expr *node = new_expr(p, EXPR_CATCH, kw);
@@ -685,7 +750,7 @@ static void expect_stmt_end(Parser *p) {
     if (check(p, TOKEN_RBRACE) || check(p, TOKEN_EOF)) {
         return;
     }
-    parser_error(p, peek(p), "Fin de ligne attendue après l'instruction");
+    parser_error(p, peek(p), "expected end of line after statement");
 }
 
 // Analyse une déclaration `var Type nom = expr` ou `const Type nom = expr`.
@@ -694,13 +759,13 @@ static Stmt *parse_var_decl(Parser *p) {
     bool is_const = (kw.kind == TOKEN_CONST);
 
     TypeExpr *type = parse_type(p);
-    Token name = expect(p, TOKEN_IDENT, "Nom de variable attendu");
+    Token name = expect(p, TOKEN_IDENT, "expected variable name");
 
     Expr *init = NULL;
     if (match(p, TOKEN_EQ)) {
         init = parse_expr(p);
     } else if (is_const) {
-        parser_error(p, name, "Une constante `const` doit être initialisée avec '='");
+        parser_error(p, name, "a 'const' declaration must be initialized with '='");
     }
 
     expect_stmt_end(p);
@@ -716,9 +781,9 @@ static Stmt *parse_var_decl(Parser *p) {
 // Analyse un `if (cond) { ... }` suivi éventuellement d'un `else` sur la ligne suivante.
 static Stmt *parse_if_stmt(Parser *p) {
     Token kw = advance(p); // TOKEN_IF
-    expect(p, TOKEN_LPAREN, "'(' attendu après 'if'");
+    expect(p, TOKEN_LPAREN, "expected '(' after 'if'");
     Expr *cond = parse_expr(p);
-    expect(p, TOKEN_RPAREN, "')' attendu après la condition du 'if'");
+    expect(p, TOKEN_RPAREN, "expected ')' after 'if' condition");
 
     skip_newlines(p);
     Stmt *then_branch = parse_block(p);
@@ -749,7 +814,7 @@ static Stmt *parse_if_stmt(Parser *p) {
 // Analyse la boucle unique `for (...)` : infinie, plage `0..10`, ou condition.
 static Stmt *parse_for_stmt(Parser *p) {
     Token kw = advance(p); // TOKEN_FOR
-    expect(p, TOKEN_LPAREN, "'(' attendu après 'for'");
+    expect(p, TOKEN_LPAREN, "expected '(' after 'for'");
 
     // Cas 1 : boucle infinie `for () { ... }`
     if (match(p, TOKEN_RPAREN)) {
@@ -771,7 +836,7 @@ static Stmt *parse_for_stmt(Parser *p) {
         Expr *first = parse_expr(p);
         if (match(p, TOKEN_DOT_DOT)) {
             Expr *end = parse_expr(p);
-            expect(p, TOKEN_RPAREN, "')' attendu après l'en-tête du 'for'");
+            expect(p, TOKEN_RPAREN, "expected ')' after 'for' range header");
             skip_newlines(p);
             Stmt *body = parse_block(p);
 
@@ -784,7 +849,7 @@ static Stmt *parse_for_stmt(Parser *p) {
             return stmt;
         }
 
-        expect(p, TOKEN_RPAREN, "')' attendu après l'itérable du 'for'");
+        expect(p, TOKEN_RPAREN, "expected ')' after 'for' iterable");
         skip_newlines(p);
         Stmt *body = parse_block(p);
 
@@ -798,7 +863,7 @@ static Stmt *parse_for_stmt(Parser *p) {
 
     // Cas 3 : boucle conditionnelle `for (cond) { ... }`
     Expr *cond = parse_expr(p);
-    expect(p, TOKEN_RPAREN, "')' attendu après la condition du 'for'");
+    expect(p, TOKEN_RPAREN, "expected ')' after 'for' condition");
     skip_newlines(p);
     Stmt *body = parse_block(p);
 
@@ -824,7 +889,7 @@ static Stmt *parse_return_stmt(Parser *p) {
 
 // Analyse un bloc `{ stmt1; stmt2; ... }`.
 static Stmt *parse_block(Parser *p) {
-    Token lbrace = expect(p, TOKEN_LBRACE, "'{' attendu pour ouvrir un bloc");
+    Token lbrace = expect(p, TOKEN_LBRACE, "expected '{' to open block");
 
     Stmt **stmts = NULL;
     size_t count = 0;
@@ -833,7 +898,9 @@ static Stmt *parse_block(Parser *p) {
     skip_newlines(p);
     while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
         Stmt *s = parse_stmt(p);
-        if (s != NULL) {
+        if (p->panic_mode) {
+            synchronize_stmt(p);
+        } else if (s != NULL) {
             if (count == cap) {
                 cap = (cap == 0) ? 8 : cap * 2;
                 stmts = (Stmt **)realloc(stmts, cap * sizeof(Stmt *));
@@ -843,7 +910,7 @@ static Stmt *parse_block(Parser *p) {
         skip_newlines(p);
     }
 
-    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le bloc");
+    expect(p, TOKEN_RBRACE, "expected '}' to close block");
 
     Stmt *block = new_stmt(p, STMT_BLOCK, lbrace);
     block->as.block.count = count;
@@ -857,13 +924,13 @@ static Stmt *parse_block(Parser *p) {
 
 // Analyse une instruction `switch (expr) { case val { ... } default { ... } }`.
 static Stmt *parse_switch_stmt(Parser *p) {
-    Token kw = expect(p, TOKEN_SWITCH, "'switch' attendu");
-    expect(p, TOKEN_LPAREN, "'(' attendu après 'switch'");
+    Token kw = expect(p, TOKEN_SWITCH, "expected 'switch'");
+    expect(p, TOKEN_LPAREN, "expected '(' after 'switch'");
     Expr *subject = parse_expr(p);
-    expect(p, TOKEN_RPAREN, "')' attendu après l'expression du 'switch'");
+    expect(p, TOKEN_RPAREN, "expected ')' after 'switch' expression");
 
     skip_newlines(p);
-    expect(p, TOKEN_LBRACE, "'{' attendu pour ouvrir le corps du 'switch'");
+    expect(p, TOKEN_LBRACE, "expected '{' to open 'switch' body");
     skip_newlines(p);
 
     SwitchCase *cases = NULL;
@@ -890,18 +957,18 @@ static Stmt *parse_switch_stmt(Parser *p) {
         } else if (check(p, TOKEN_DEFAULT)) {
             Token def_kw = advance(p);
             if (default_body != NULL) {
-                parser_error(p, def_kw, "Un 'switch' ne peut contenir qu'une seule branche 'default'");
+                parser_error(p, def_kw, "'switch' can only have one 'default' branch");
             }
             skip_newlines(p);
             default_body = parse_block(p);
         } else {
-            parser_error(p, peek(p), "'case' ou 'default' attendu dans un 'switch'");
+            parser_error(p, peek(p), "expected 'case' or 'default' inside 'switch'");
             advance(p);
         }
         skip_newlines(p);
     }
 
-    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le 'switch'");
+    expect(p, TOKEN_RBRACE, "expected '}' to close 'switch'");
 
     Stmt *stmt = new_stmt(p, STMT_SWITCH, kw);
     stmt->as.switch_stmt.subject = subject;
@@ -983,10 +1050,10 @@ static Stmt *parse_stmt(Parser *p) {
 
 // Analyse une déclaration d'énumération : `enum State { Idle, Running, Dead }`.
 static EnumDecl *parse_enum_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_ENUM, "'enum' attendu");
-    Token name = expect(p, TOKEN_IDENT, "Nom d'énumération attendu");
+    Token kw = expect(p, TOKEN_ENUM, "expected 'enum'");
+    Token name = expect(p, TOKEN_IDENT, "expected enum name");
     skip_newlines(p);
-    expect(p, TOKEN_LBRACE, "'{' attendu après le nom de l'énumération");
+    expect(p, TOKEN_LBRACE, "expected '{' after enum name");
     skip_newlines(p);
 
     Token *variants = NULL;
@@ -994,7 +1061,7 @@ static EnumDecl *parse_enum_decl(Parser *p) {
     size_t cap = 0;
 
     while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
-        Token var_tok = expect(p, TOKEN_IDENT, "Nom de variante d'énumération attendu");
+        Token var_tok = expect(p, TOKEN_IDENT, "expected enum variant name");
         if (count == cap) {
             cap = (cap == 0) ? 4 : cap * 2;
             variants = (Token *)realloc(variants, cap * sizeof(Token));
@@ -1010,10 +1077,10 @@ static EnumDecl *parse_enum_decl(Parser *p) {
     }
 
     if (count == 0) {
-        parser_error(p, kw, "Une énumération doit contenir au moins une variante");
+        parser_error(p, kw, "an enum must declare at least one variant");
     }
 
-    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer l'énumération");
+    expect(p, TOKEN_RBRACE, "expected '}' to close enum");
 
     EnumDecl *decl = (EnumDecl *)arena_alloc(p->arena, sizeof(EnumDecl));
     decl->name = name;
@@ -1030,7 +1097,7 @@ static EnumDecl *parse_enum_decl(Parser *p) {
 
 // Analyse une liste de paramètres `(Type p1, Type p2, ...)` (parenthèses incluses).
 static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
-    expect(p, TOKEN_LPAREN, "'(' attendu pour la liste de paramètres");
+    expect(p, TOKEN_LPAREN, "expected '(' for parameter list");
 
     Param *params = NULL;
     size_t count = 0;
@@ -1044,7 +1111,7 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
                 params = (Param *)realloc(params, cap * sizeof(Param));
             }
             params[count].type = parse_type(p);
-            params[count].name = expect(p, TOKEN_IDENT, "Nom de paramètre attendu");
+            params[count].name = expect(p, TOKEN_IDENT, "expected parameter name");
             if (match(p, TOKEN_EQ)) {
                 params[count].default_value = parse_expr(p);
                 seen_default = true;
@@ -1052,7 +1119,7 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
                 params[count].default_value = NULL;
                 if (seen_default) {
                     parser_error(p, params[count].name,
-                                 "Un paramètre obligatoire ne peut pas suivre un paramètre par défaut");
+                                 "required parameter cannot follow a parameter with a default value");
                 }
             }
             count++;
@@ -1061,7 +1128,7 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
             }
         }
     }
-    expect(p, TOKEN_RPAREN, "')' attendu après la liste de paramètres");
+    expect(p, TOKEN_RPAREN, "expected ')' after parameter list");
 
     *out_count = count;
     if (count > 0) {
@@ -1075,9 +1142,9 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
 
 // Analyse une déclaration de fonction : `op TypeRetour nom(Type p1, ...) { ... }`.
 static OpDecl *parse_op_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_OP, "'op' attendu pour déclarer une fonction");
+    Token kw = expect(p, TOKEN_OP, "expected 'op' to declare a function");
     TypeExpr *return_type = parse_type(p);
-    Token name = expect(p, TOKEN_IDENT, "Nom de fonction attendu");
+    Token name = expect(p, TOKEN_IDENT, "expected function name");
 
     Param *params = NULL;
     size_t count = 0;
@@ -1100,9 +1167,9 @@ static OpDecl *parse_op_decl(Parser *p) {
 
 // Analyse un prototype de fonction C dans `extern "C" { op Ret nom(Params) }`.
 static OpDecl *parse_extern_op_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_OP, "'op' attendu dans un bloc extern \"C\"");
+    Token kw = expect(p, TOKEN_OP, "expected 'op' inside extern \"C\" block");
     TypeExpr *return_type = parse_type(p);
-    Token name = expect(p, TOKEN_IDENT, "Nom de fonction externe attendu");
+    Token name = expect(p, TOKEN_IDENT, "expected external function name");
 
     Param *params = NULL;
     size_t count = 0;
@@ -1123,10 +1190,10 @@ static OpDecl *parse_extern_op_decl(Parser *p) {
 
 // Analyse une déclaration de mixin : `mixin Nom { champs, méthodes }`.
 static MixinDecl *parse_mixin_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_MIXIN, "'mixin' attendu");
-    Token name = expect(p, TOKEN_IDENT, "Nom de mixin attendu");
+    Token kw = expect(p, TOKEN_MIXIN, "expected 'mixin'");
+    Token name = expect(p, TOKEN_IDENT, "expected mixin name");
     skip_newlines(p);
-    expect(p, TOKEN_LBRACE, "'{' attendu après le nom du mixin");
+    expect(p, TOKEN_LBRACE, "expected '{' after mixin name");
     skip_newlines(p);
 
     FieldDecl *fields = NULL;
@@ -1151,7 +1218,7 @@ static MixinDecl *parse_mixin_decl(Parser *p) {
             bool is_const = (member_tok.kind == TOKEN_CONST);
             advance(p);
             TypeExpr *ftype = parse_type(p);
-            Token fname = expect(p, TOKEN_IDENT, "Nom d'attribut attendu dans 'mixin'");
+            Token fname = expect(p, TOKEN_IDENT, "expected field name in 'mixin'");
             Expr *init = NULL;
             if (match(p, TOKEN_EQ)) {
                 init = parse_expr(p);
@@ -1182,13 +1249,13 @@ static MixinDecl *parse_mixin_decl(Parser *p) {
             methods[method_count].op = *op;
             method_count++;
         } else {
-            parser_error(p, member_tok, "Attribut ('var'/'const') ou méthode ('op') attendu dans 'mixin'");
+            parser_error(p, member_tok, "expected field ('var'/'const') or method ('op') in 'mixin'");
             advance(p);
         }
         skip_newlines(p);
     }
 
-    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le 'mixin'");
+    expect(p, TOKEN_RBRACE, "expected '}' to close 'mixin'");
 
     MixinDecl *decl = (MixinDecl *)arena_alloc(p->arena, sizeof(MixinDecl));
     decl->name = name;
@@ -1213,10 +1280,10 @@ static MixinDecl *parse_mixin_decl(Parser *p) {
 
 // Analyse une déclaration d'extension : `extend Type { +op ... }`.
 static ExtendDecl *parse_extend_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_EXTEND, "'extend' attendu");
+    Token kw = expect(p, TOKEN_EXTEND, "expected 'extend'");
     TypeExpr *target_type = parse_type(p);
     skip_newlines(p);
-    expect(p, TOKEN_LBRACE, "'{' attendu après le type dans 'extend'");
+    expect(p, TOKEN_LBRACE, "expected '{' after target type in 'extend'");
     skip_newlines(p);
 
     MethodDecl *methods = NULL;
@@ -1243,13 +1310,13 @@ static ExtendDecl *parse_extend_decl(Parser *p) {
             methods[method_count].op = *op;
             method_count++;
         } else {
-            parser_error(p, peek(p), "Déclaration de méthode 'op' attendue dans 'extend'");
+            parser_error(p, peek(p), "expected method declaration ('op') in 'extend'");
             advance(p);
         }
         skip_newlines(p);
     }
 
-    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer 'extend'");
+    expect(p, TOKEN_RBRACE, "expected '}' to close 'extend'");
 
     ExtendDecl *decl = (ExtendDecl *)arena_alloc(p->arena, sizeof(ExtendDecl));
     decl->target_type = target_type;
@@ -1266,16 +1333,16 @@ static ExtendDecl *parse_extend_decl(Parser *p) {
 
 // Analyse une déclaration de classe/struct : `type Nom [: Parent] { champs, constructeur, méthodes }`.
 static TypeDecl *parse_type_decl(Parser *p) {
-    Token kw = expect(p, TOKEN_TYPE, "'type' attendu");
-    Token name = expect(p, TOKEN_IDENT, "Nom de type attendu");
+    Token kw = expect(p, TOKEN_TYPE, "expected 'type'");
+    Token name = expect(p, TOKEN_IDENT, "expected type name");
     bool has_parent = false;
     Token parent_name = {0};
     if (match(p, TOKEN_COLON)) {
         has_parent = true;
-        parent_name = expect(p, TOKEN_IDENT, "Nom du type parent attendu après ':'");
+        parent_name = expect(p, TOKEN_IDENT, "expected parent type name after ':'");
     }
     skip_newlines(p);
-    expect(p, TOKEN_LBRACE, "'{' attendu après le nom du type");
+    expect(p, TOKEN_LBRACE, "expected '{' after type name");
     skip_newlines(p);
 
     Token *uses = NULL;
@@ -1294,7 +1361,7 @@ static TypeDecl *parse_type_decl(Parser *p) {
 
     while (!check(p, TOKEN_RBRACE) && !check(p, TOKEN_EOF)) {
         if (match(p, TOKEN_USE)) {
-            Token mixin_name = expect(p, TOKEN_IDENT, "Nom de mixin attendu après 'use'");
+            Token mixin_name = expect(p, TOKEN_IDENT, "expected mixin name after 'use'");
             expect_stmt_end(p);
             if (use_count == use_cap) {
                 use_cap = (use_cap == 0) ? 4 : use_cap * 2;
@@ -1319,7 +1386,7 @@ static TypeDecl *parse_type_decl(Parser *p) {
             bool is_const = (member_tok.kind == TOKEN_CONST);
             advance(p);
             TypeExpr *ftype = parse_type(p);
-            Token fname = expect(p, TOKEN_IDENT, "Nom d'attribut attendu");
+            Token fname = expect(p, TOKEN_IDENT, "expected field name");
             Expr *init = NULL;
             if (match(p, TOKEN_EQ)) {
                 init = parse_expr(p);
@@ -1355,7 +1422,7 @@ static TypeDecl *parse_type_decl(Parser *p) {
                    peek_at(p, 1).kind == TOKEN_LPAREN) {
             advance(p); // consomme le nom du constructeur
             if (ctor != NULL) {
-                parser_error(p, member_tok, "Un 'type' ne peut définir qu'un seul constructeur");
+                parser_error(p, member_tok, "a 'type' can only define one constructor");
             }
             Param *params = NULL;
             size_t param_count = 0;
@@ -1370,13 +1437,13 @@ static TypeDecl *parse_type_decl(Parser *p) {
             ctor->line = member_tok.line;
             ctor->col = member_tok.col;
         } else {
-            parser_error(p, member_tok, "Attribut ('var'/'const'), méthode ('op') ou constructeur attendu dans 'type'");
+            parser_error(p, member_tok, "expected field ('var'/'const'), method ('op'), or constructor in 'type'");
             advance(p);
         }
         skip_newlines(p);
     }
 
-    expect(p, TOKEN_RBRACE, "'}' attendu pour fermer le 'type'");
+    expect(p, TOKEN_RBRACE, "expected '}' to close 'type'");
 
     TypeDecl *decl = (TypeDecl *)arena_alloc(p->arena, sizeof(TypeDecl));
     decl->name = name;
@@ -1424,8 +1491,9 @@ static Token *tokenize_all(const char *filename, const char *source, size_t *out
     for (;;) {
         Token tok = lexer_next_token(&lexer);
         if (tok.kind == TOKEN_ERROR) {
-            fprintf(stderr, "%s:%d:%d: erreur lexicale: %.*s\n",
-                    filename, tok.line, tok.col, (int)tok.length, tok.start);
+            char msg[256];
+            snprintf(msg, sizeof(msg), "%.*s", (int)tok.length, tok.start);
+            diag_report(DIAG_ERROR, filename, tok.line, tok.col, 1, msg, NULL);
             *had_error = true;
             continue;
         }
@@ -1448,6 +1516,7 @@ static Token *tokenize_all(const char *filename, const char *source, size_t *out
 // Parse un fichier source Crux complet et renvoie la racine Program de l'AST.
 Program *parser_parse_source(const char *filename, const char *source, Arena *arena, bool *had_error) {
     *had_error = false;
+    diag_register_source(filename, source);
 
     size_t token_count = 0;
     Token *tokens = tokenize_all(filename, source, &token_count, had_error);
@@ -1459,6 +1528,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
     p.pos = 0;
     p.arena = arena;
     p.had_error = *had_error;
+    p.panic_mode = false;
 
     ImportDecl *imports = NULL;
     size_t import_count = 0;
@@ -1505,7 +1575,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                         pos = target.length;
                     }
                     while (match(&p, TOKEN_SLASH)) {
-                        Token seg = expect(&p, TOKEN_IDENT, "Nom de module attendu après '/'");
+                        Token seg = expect(&p, TOKEN_IDENT, "expected module name after '/'");
                         if (pos + 1 + seg.length < sizeof(path_buf)) {
                             path_buf[pos++] = '/';
                             memcpy(path_buf + pos, seg.start, seg.length);
@@ -1519,7 +1589,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                     target.length = pos;
                 }
             } else {
-                parser_error(&p, target, "Nom de module ou chemin \"fichier.crx\" attendu après 'import'");
+                parser_error(&p, target, "expected module name or \"file.crx\" path after 'import'");
                 advance(&p);
             }
             expect_stmt_end(&p);
@@ -1562,13 +1632,13 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             extends[extend_count++] = decl;
         } else if (check(&p, TOKEN_EXTERN)) {
             advance(&p);
-            Token abi = expect(&p, TOKEN_STRING_LIT, "Chaîne ABI \"C\" attendue après 'extern'");
+            Token abi = expect(&p, TOKEN_STRING_LIT, "expected ABI string \"C\" after 'extern'");
             if (abi.kind == TOKEN_STRING_LIT &&
                 !(abi.length == 3 && memcmp(abi.start, "\"C\"", 3) == 0)) {
-                parser_error(&p, abi, "Seul extern \"C\" est supporté");
+                parser_error(&p, abi, "only extern \"C\" is supported");
             }
             skip_newlines(&p);
-            expect(&p, TOKEN_LBRACE, "'{' attendu après extern \"C\"");
+            expect(&p, TOKEN_LBRACE, "expected '{' after extern \"C\"");
             skip_newlines(&p);
             while (!check(&p, TOKEN_RBRACE) && !check(&p, TOKEN_EOF)) {
                 OpDecl *decl = parse_extern_op_decl(&p);
@@ -1579,7 +1649,7 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
                 ops[op_count++] = decl;
                 skip_newlines(&p);
             }
-            expect(&p, TOKEN_RBRACE, "'}' attendu pour fermer extern \"C\"");
+            expect(&p, TOKEN_RBRACE, "expected '}' to close extern \"C\"");
         } else if (check(&p, TOKEN_OP)) {
             OpDecl *decl = parse_op_decl(&p);
             if (op_count == op_cap) {
@@ -1588,8 +1658,11 @@ Program *parser_parse_source(const char *filename, const char *source, Arena *ar
             }
             ops[op_count++] = decl;
         } else {
-            parser_error(&p, peek(&p), "Déclaration 'import', 'op', 'type', 'mixin', 'extend' ou 'enum' attendue au niveau global");
+            parser_error(&p, peek(&p), "expected top-level declaration ('import', 'op', 'type', 'mixin', 'extend', 'enum', or 'extern')");
             advance(&p);
+        }
+        if (p.panic_mode) {
+            synchronize_top_level(&p);
         }
         skip_newlines(&p);
     }

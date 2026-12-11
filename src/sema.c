@@ -1,4 +1,5 @@
 #include "sema.h"
+#include "diag.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,12 +9,16 @@
 // Structures internes : Table des symboles (variables & fonctions `op`)
 // =========================================================================
 
-// Représente une variable ou un paramètre dans une portée donnée.
+// Represents a variable or parameter in a lexical scope.
 typedef struct {
     const char *name;
     size_t length;
     SemaType *type;
     bool is_const;
+    int line;
+    int col;
+    bool used;
+    bool is_local;
 } VarSymbol;
 
 // Portée lexicale (un bloc `{ ... }`), chaînée vers sa portée parente.
@@ -311,10 +316,99 @@ static bool slice_eq(const char *a, size_t alen, const char *b, size_t blen) {
     return alen == blen && memcmp(a, b, alen) == 0;
 }
 
-// Affiche une erreur sémantique avec fichier, ligne et colonne.
+// Reports a semantic error via the diagnostic engine.
 static void sema_error(Sema *s, int line, int col, const char *message) {
     s->had_error = true;
-    fprintf(stderr, "%s:%d:%d: erreur sémantique: %s\n", s->filename, line, col, message);
+    diag_report(DIAG_ERROR, s->filename, line, col, 1, message, NULL);
+}
+
+// Reports a semantic error with an explicit token span and optional help hint.
+static void sema_error_help(Sema *s, int line, int col, int span,
+                            const char *message, const char *help) {
+    s->had_error = true;
+    diag_report(DIAG_ERROR, s->filename, line, col, span, message, help);
+}
+
+// Reports a semantic warning with an explicit token span and optional help hint.
+static void sema_warn(Sema *s, int line, int col, int span,
+                      const char *message, const char *help) {
+    diag_report(DIAG_WARNING, s->filename, line, col, span, message, help);
+}
+
+// Finds the closest variable name in scope for "did you mean '...'?" hints.
+static const char *suggest_var(Sema *s, const char *name, size_t len,
+                               char *out, size_t out_cap) {
+    const char *best = NULL;
+    size_t best_len = 0;
+    int best_dist = 3; // Only suggest when edit distance <= 2
+    for (Scope *scope = s->current_scope; scope != NULL; scope = scope->parent) {
+        for (size_t i = 0; i < scope->count; i++) {
+            int d = diag_levenshtein(name, len, scope->vars[i].name, scope->vars[i].length);
+            if (d > 0 && d < best_dist) {
+                best_dist = d;
+                best = scope->vars[i].name;
+                best_len = scope->vars[i].length;
+            }
+        }
+    }
+    if (best != NULL) {
+        snprintf(out, out_cap, "did you mean '%.*s'?", (int)best_len, best);
+        return out;
+    }
+    return NULL;
+}
+
+// Finds the closest function or type constructor name for "did you mean '...'?" hints.
+static const char *suggest_op(Sema *s, const char *name, size_t len,
+                              char *out, size_t out_cap) {
+    const char *best = NULL;
+    size_t best_len = 0;
+    int best_dist = 3;
+    for (size_t i = 0; i < s->op_count; i++) {
+        int d = diag_levenshtein(name, len, s->ops[i].name, s->ops[i].length);
+        if (d > 0 && d < best_dist) {
+            best_dist = d;
+            best = s->ops[i].name;
+            best_len = s->ops[i].length;
+        }
+    }
+    for (size_t i = 0; i < s->type_count; i++) {
+        int d = diag_levenshtein(name, len, s->types[i]->name.start, s->types[i]->name.length);
+        if (d > 0 && d < best_dist) {
+            best_dist = d;
+            best = s->types[i]->name.start;
+            best_len = s->types[i]->name.length;
+        }
+    }
+    if (best != NULL) {
+        snprintf(out, out_cap, "did you mean '%.*s'?", (int)best_len, best);
+        return out;
+    }
+    return NULL;
+}
+
+// Builds a contextual help hint for common type mismatches (cast, catch, else).
+static const char *build_type_mismatch_help(const SemaType *expected,
+                                            const SemaType *actual,
+                                            char *out, size_t out_cap) {
+    if (expected == NULL || actual == NULL) {
+        return NULL;
+    }
+    if (actual->kind == STYPE_FALLIBLE && expected->kind != STYPE_FALLIBLE) {
+        snprintf(out, out_cap, "handle the fallible result with 'catch err { ... }'");
+        return out;
+    }
+    if (actual->kind == STYPE_OPTIONAL && expected->kind != STYPE_OPTIONAL) {
+        snprintf(out, out_cap, "unwrap the optional value with 'else <default>'");
+        return out;
+    }
+    if (is_numeric(expected) && is_numeric(actual)) {
+        char exp_s[64];
+        sema_type_format(expected, exp_s, sizeof(exp_s));
+        snprintf(out, out_cap, "Crux has no implicit conversions; use an explicit cast like '%s(...)'", exp_s);
+        return out;
+    }
+    return NULL;
 }
 
 // =========================================================================
@@ -328,11 +422,22 @@ static void push_scope(Sema *s) {
     s->current_scope = scope;
 }
 
-// Dépile et libère la portée locale courante.
+// Pops and frees the current lexical scope, warning on unused local variables.
 static void pop_scope(Sema *s) {
     Scope *old = s->current_scope;
     if (old == NULL) {
         return;
+    }
+    if (!s->had_error) {
+        for (size_t i = 0; i < old->count; i++) {
+            VarSymbol *v = &old->vars[i];
+            if (v->is_local && !v->used && !(v->length > 0 && v->name[0] == '_')) {
+                char msg[256];
+                snprintf(msg, sizeof(msg), "unused variable '%.*s'", (int)v->length, v->name);
+                sema_warn(s, v->line, v->col, (int)v->length, msg,
+                          "prefix the name with '_' to silence this warning");
+            }
+        }
     }
     s->current_scope = old->parent;
     free(old->vars);
@@ -353,11 +458,12 @@ static VarSymbol *find_var_in_current_scope(Sema *s, const char *name, size_t le
     return NULL;
 }
 
-// Cherche une variable en remontant la pile des portées.
+// Looks up a variable across enclosing scopes and marks it as used.
 static VarSymbol *find_var(Sema *s, const char *name, size_t len) {
     for (Scope *scope = s->current_scope; scope != NULL; scope = scope->parent) {
         for (size_t i = 0; i < scope->count; i++) {
             if (slice_eq(scope->vars[i].name, scope->vars[i].length, name, len)) {
+                scope->vars[i].used = true;
                 return &scope->vars[i];
             }
         }
@@ -365,14 +471,14 @@ static VarSymbol *find_var(Sema *s, const char *name, size_t len) {
     return NULL;
 }
 
-// Ajoute une variable dans la portée courante (signale une erreur si déjà déclarée ici).
-static void declare_var(Sema *s, Token name, SemaType *type, bool is_const) {
+// Declares a variable in the current scope (reports an error on redeclaration).
+static VarSymbol *declare_var(Sema *s, Token name, SemaType *type, bool is_const) {
     if (find_var_in_current_scope(s, name.start, name.length) != NULL) {
         char buf[256];
-        snprintf(buf, sizeof(buf), "variable '%.*s' déjà déclarée dans ce bloc",
+        snprintf(buf, sizeof(buf), "variable '%.*s' is already declared in this scope",
                  (int)name.length, name.start);
-        sema_error(s, name.line, name.col, buf);
-        return;
+        sema_error_help(s, name.line, name.col, (int)name.length, buf, NULL);
+        return NULL;
     }
 
     Scope *scope = s->current_scope;
@@ -386,6 +492,11 @@ static void declare_var(Sema *s, Token name, SemaType *type, bool is_const) {
     sym->length = name.length;
     sym->type = type;
     sym->is_const = is_const;
+    sym->line = name.line;
+    sym->col = name.col;
+    sym->used = false;
+    sym->is_local = false;
+    return sym;
 }
 
 // Cherche une fonction `op` déclarée au niveau du fichier.
@@ -1302,10 +1413,11 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     // Fonction `op` définie dans le fichier
     OpSymbol *op = find_op(s, name.start, name.length);
     if (op == NULL) {
-        char buf[256];
-        snprintf(buf, sizeof(buf), "fonction '%.*s' non déclarée",
+        char buf[256], hint_buf[128];
+        snprintf(buf, sizeof(buf), "undefined function '%.*s'",
                  (int)name.length, name.start);
-        sema_error(s, name.line, name.col, buf);
+        const char *hint = suggest_op(s, name.start, name.length, hint_buf, sizeof(hint_buf));
+        sema_error_help(s, name.line, name.col, (int)name.length, buf, hint);
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
@@ -1374,12 +1486,13 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     } else if (right->kind == STYPE_FLOAT_UNTYPED && is_concrete_float(left)) {
         common = left;
     } else {
-        char l_s[64], r_s[64], buf[512];
+        char l_s[64], r_s[64], buf[512], hint_buf[160];
         sema_type_format(left, l_s, sizeof(l_s));
         sema_type_format(right, r_s, sizeof(r_s));
         snprintf(buf, sizeof(buf),
-                 "types incompatibles '%s' et '%s' (conversion explicite requise)", l_s, r_s);
-        sema_error(s, expr->line, expr->col, buf);
+                 "mismatched types '%s' and '%s' in binary expression", l_s, r_s);
+        const char *hint = build_type_mismatch_help(left, right, hint_buf, sizeof(hint_buf));
+        sema_error_help(s, expr->line, expr->col, 1, buf, hint);
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
@@ -1504,10 +1617,11 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             Token tok = expr->as.literal.token;
             VarSymbol *var = find_var(s, tok.start, tok.length);
             if (var == NULL) {
-                char buf[256];
-                snprintf(buf, sizeof(buf), "variable '%.*s' non déclarée",
+                char buf[256], hint_buf[128];
+                snprintf(buf, sizeof(buf), "undefined variable '%.*s'",
                          (int)tok.length, tok.start);
-                sema_error(s, tok.line, tok.col, buf);
+                const char *hint = suggest_var(s, tok.start, tok.length, hint_buf, sizeof(hint_buf));
+                sema_error_help(s, tok.line, tok.col, (int)tok.length, buf, hint);
             } else {
                 result = var->type;
             }
@@ -1528,18 +1642,20 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 Token tok = operand->as.literal.token;
                 VarSymbol *var = find_var(s, tok.start, tok.length);
                 if (var == NULL) {
-                    char buf[256];
-                    snprintf(buf, sizeof(buf), "variable '%.*s' non déclarée",
+                    char buf[256], hint_buf[128];
+                    snprintf(buf, sizeof(buf), "undefined variable '%.*s'",
                              (int)tok.length, tok.start);
-                    sema_error(s, tok.line, tok.col, buf);
+                    const char *hint = suggest_var(s, tok.start, tok.length, hint_buf, sizeof(hint_buf));
+                    sema_error_help(s, tok.line, tok.col, (int)tok.length, buf, hint);
                     break;
                 }
                 if (var->is_const) {
                     char buf[256];
                     snprintf(buf, sizeof(buf),
-                             "impossible de prendre un pointeur mutable '&%.*s' sur une constante",
+                             "cannot take mutable pointer '&%.*s' to a 'const' variable",
                              (int)tok.length, tok.start);
-                    sema_error(s, expr->line, expr->col, buf);
+                    sema_error_help(s, expr->line, expr->col, (int)tok.length + 1, buf,
+                                    "declare the variable with 'var' instead of 'const'");
                     break;
                 }
                 operand->resolved_type = var->type;
@@ -1883,17 +1999,19 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         Token name = target->as.literal.token;
         VarSymbol *var = find_var(s, name.start, name.length);
         if (var == NULL) {
-            char buf[256];
-            snprintf(buf, sizeof(buf), "variable '%.*s' non déclarée",
+            char buf[256], hint_buf[128];
+            snprintf(buf, sizeof(buf), "undefined variable '%.*s'",
                      (int)name.length, name.start);
-            sema_error(s, name.line, name.col, buf);
+            const char *hint = suggest_var(s, name.start, name.length, hint_buf, sizeof(hint_buf));
+            sema_error_help(s, name.line, name.col, (int)name.length, buf, hint);
             return;
         }
         if (var->is_const) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "impossible de modifier la constante '%.*s'",
+            snprintf(buf, sizeof(buf), "cannot assign to immutable constant '%.*s'",
                      (int)name.length, name.start);
-            sema_error(s, name.line, name.col, buf);
+            sema_error_help(s, name.line, name.col, (int)name.length, buf,
+                            "declare it with 'var' instead of 'const' to make it mutable");
             return;
         }
         target->resolved_type = var->type;
@@ -2211,29 +2329,36 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             SemaType *decl_type = resolve_type(s, stmt->as.var_decl.type);
             if (decl_type->kind == STYPE_VOID) {
                 sema_error(s, stmt->line, stmt->col,
-                           "une variable ne peut pas être de type 'void'");
+                           "a variable cannot have type 'void'");
             } else if (decl_type->kind == STYPE_FALLIBLE) {
-                sema_error(s, stmt->line, stmt->col,
-                           "le type faillible '!T' est uniquement autorisé en retour de fonction 'op'");
+                sema_error_help(s, stmt->line, stmt->col, 1,
+                                "fallible type '!T' is only allowed as an 'op' return type",
+                                "handle fallible calls with 'catch err { ... }'");
             }
             if (stmt->as.var_decl.init != NULL) {
                 SemaType *init_type = check_expr(s, stmt->as.var_decl.init);
                 if (!types_compatible(s, decl_type, init_type)) {
-                    char d_s[64], i_s[64], buf[512];
+                    char d_s[64], i_s[64], buf[512], hint_buf[160];
                     sema_type_format(decl_type, d_s, sizeof(d_s));
                     sema_type_format(init_type, i_s, sizeof(i_s));
                     snprintf(buf, sizeof(buf),
-                             "impossible d'initialiser '%.*s' (%s) avec une valeur de type '%s'",
+                             "cannot initialize '%.*s' of type '%s' with value of type '%s'",
                              (int)(stmt->as.var_decl.name.length < 64 ? stmt->as.var_decl.name.length : 64),
                              stmt->as.var_decl.name.start, d_s, i_s);
-                    sema_error(s, stmt->line, stmt->col, buf);
+                    const char *hint = build_type_mismatch_help(decl_type, init_type,
+                                                                hint_buf, sizeof(hint_buf));
+                    sema_error_help(s, stmt->as.var_decl.init->line, stmt->as.var_decl.init->col,
+                                    1, buf, hint);
                 }
             } else if (decl_type->kind == STYPE_POINTER) {
-                // Un pointeur `*T` est garanti non-nul : impossible de le laisser non initialisé !
-                sema_error(s, stmt->line, stmt->col,
-                           "un pointeur non-nul '*T' doit obligatoirement être initialisé");
+                sema_error_help(s, stmt->line, stmt->col, 1,
+                                "non-null pointer '*T' must be initialized",
+                                "use '?*T' if the pointer can be 'none'");
             }
-            declare_var(s, stmt->as.var_decl.name, decl_type, stmt->as.var_decl.is_const);
+            VarSymbol *declared = declare_var(s, stmt->as.var_decl.name, decl_type, stmt->as.var_decl.is_const);
+            if (declared != NULL) {
+                declared->is_local = true;
+            }
             break;
         }
 

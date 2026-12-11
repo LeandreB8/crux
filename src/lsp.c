@@ -1,6 +1,7 @@
 #define _XOPEN_SOURCE 700
 
 #include "lsp.h"
+#include "diag.h"
 #include "arena.h"
 #include "ast.h"
 #include "fmt.h"
@@ -217,11 +218,14 @@ static void lsp_publish_diagnostics(const char *uri, const char *source) {
 
     Arena arena;
     arena_init(&arena, 0);
+    diag_reset();
+    diag_set_compact(true);
     bool had_error = false;
     Program *prog = parser_parse_source("buffer.crx", source, &arena, &had_error);
     if (!had_error) {
         sema_check_program("buffer.crx", prog, &arena);
     }
+    diag_set_compact(false);
     arena_free(&arena);
 
     fflush(stderr);
@@ -267,12 +271,22 @@ static void lsp_publish_diagnostics(const char *uri, const char *source) {
                 if (!first) sb_append(&msg, ",");
                 first = false;
 
+                int severity = 1;
+                if (mlen >= 9 && strncmp(q, "warning: ", 9) == 0) {
+                    severity = 2;
+                    q += 9;
+                    mlen -= 9;
+                } else if (mlen >= 7 && strncmp(q, "error: ", 7) == 0) {
+                    q += 7;
+                    mlen -= 7;
+                }
+
                 char head[256];
                 snprintf(head, sizeof(head),
                          "{\"range\":{\"start\":{\"line\":%ld,\"character\":%ld},"
                          "\"end\":{\"line\":%ld,\"character\":%ld}},"
-                         "\"severity\":1,\"source\":\"crux\",\"message\":\"",
-                         line - 1, col - 1, line - 1, col + 1);
+                         "\"severity\":%d,\"source\":\"crux\",\"message\":\"",
+                         line - 1, col - 1, line - 1, col + 1, severity);
                 sb_append(&msg, head);
                 sb_append_json_escaped(&msg, q, mlen);
                 sb_append(&msg, "\"}");

@@ -4,7 +4,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 
 ---
 
-## Phase 0 — Fondations (En cours)
+## Phase 0 — Fondations
 - [x] Cahier des charges & spécification v0.1 (`docs/spec.md`)
 - [x] Architecture & feuille de route
 - [x] `Makefile`, arborescence, dépôt Git
@@ -59,3 +59,10 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Optimisations Codegen C : constantes repliées à la compilation (constant folding), interpolation `String` en un seul buffer (sans allocations intermédiaires), inlining des petites méthodes
 - [x] Optimisations mémoire : pools / réutilisation des arènes `mem { ... }`, audit zéro fuite (AddressSanitizer / Valgrind) et empreinte RAM minimale sur `List`/`Dict`/`Set`
 - [x] Suite de benchmarks complète **Crux vs C / C++ / Rust / ZC / Go / Java / JS / Python / Lua / Ruby** (vitesse CPU + pic mémoire RSS) sur calculs, strings, structures de données, POO et arènes
+
+## Phase 8 — v0.8 : Diagnostics modernes, Anglais, Génériques, Lambdas & `std/` étendue
+- [ ] Moteur de diagnostics moderne (`src/diag.c`) : extrait source + `^~~~`, couleurs ANSI, aides `help:`, suggestions Levenshtein (*did you mean*), récupération *panic mode* dans le parser, plafond d'erreurs, warnings (variables inutilisées) + messages & CLI en anglais
+- [ ] Passage des commentaires C (`src/`, `runtime/`) et de la documentation en anglais
+- [ ] Génériques utilisateur (`type Box<T>`, `op T max<T>(T a, T b)`) par monomorphisation
+- [ ] Lambdas & types fonction (fonctions anonymes)
+- [ ] Bibliothèque standard étendue : `std/json`, `std/net`, `std/thread`

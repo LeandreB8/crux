@@ -1729,4 +1729,56 @@ if [[ "$run_res" != "100|99|12345,-42,true,0" ]]; then
 fi
 echo "PASS: List.reserve() et parse_i32 ASCII rapide (signes + overflow)"
 
+# 73. Phase 8.1 : Modern diagnostics (source snippet, ^~~~, Levenshtein hints, warnings, panic-mode recovery)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 score = 10
+    var i32 x = scroe
+    return 0
+}
+EOF
+diag_out=$(./crux check "$tmp_file" 2>&1 || true)
+echo "$diag_out" | grep -q "error: undefined variable 'scroe'"
+echo "$diag_out" | grep -q -- "-->"
+echo "$diag_out" | grep -q "did you mean 'score'?"
+
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 a = 5
+    var f64 b = a
+    return 0
+}
+EOF
+diag_cast=$(./crux check "$tmp_file" 2>&1 || true)
+echo "$diag_cast" | grep -q "explicit cast"
+
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 unused_var = 42
+    var i32 _ignored = 1
+    return 0
+}
+EOF
+diag_warn=$(./crux check "$tmp_file" 2>&1)
+echo "$diag_warn" | grep -q "warning: unused variable 'unused_var'"
+if echo "$diag_warn" | grep -q "unused variable '_ignored'"; then
+    echo "FAIL: _ignored should not trigger an unused variable warning"
+    exit 1
+fi
+
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var i32 a =
+    var i32 b =
+    return 0
+}
+EOF
+diag_rec=$(./crux check "$tmp_file" 2>&1 || true)
+err_lines=$(echo "$diag_rec" | grep -c "^error:" || true)
+if [[ "$err_lines" -lt 2 ]]; then
+    echo "FAIL: parser recovery should report both syntax errors, got $err_lines"
+    exit 1
+fi
+echo "PASS: modern diagnostics (snippets, Levenshtein hints, cast help, warnings, parser recovery)"
+
 echo "=== Tous les tests sont passés ==="
