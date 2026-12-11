@@ -313,6 +313,9 @@ static void print_op_decl(const OpDecl *op, int indent) {
         print_type(op->params[i].type);
         printf(" ");
         print_token(op->params[i].name);
+        if (op->params[i].default_value != NULL) {
+            printf(" = <default>");
+        }
     }
     printf(")\n");
     if (op->body != NULL) {

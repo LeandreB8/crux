@@ -630,6 +630,9 @@ static void sb_append_op_sig(StrBuf *out, const OpDecl *op) {
         sb_append_type_expr(out, op->params[i].type);
         sb_append(out, " ");
         sb_append_n(out, op->params[i].name.start, op->params[i].name.length);
+        if (op->params[i].default_value != NULL) {
+            sb_append(out, " = ...");
+        }
     }
     sb_append(out, ")");
 }
@@ -1093,6 +1096,9 @@ static void lsp_handle_signature_help(long id, const char *source, long line, lo
                         sb_append_type_expr(&sig, td->ctor->params[k].type);
                         sb_append(&sig, " ");
                         sb_append_n(&sig, td->ctor->params[k].name.start, td->ctor->params[k].name.length);
+                        if (td->ctor->params[k].default_value != NULL) {
+                            sb_append(&sig, " = ...");
+                        }
                     }
                 }
                 sb_append(&sig, ")");

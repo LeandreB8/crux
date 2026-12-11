@@ -90,10 +90,12 @@ op i32 add(i32 a, i32 b) {
     return a + b
 }
 
-op void say_hi() {
-    print("Salut !\n")
+op void say_hi(String name = "monde") {
+    print("Salut {name} !\n")
 }
 ```
+
+Les paramètres peuvent avoir des **valeurs par défaut** (sur les fonctions, méthodes, extensions et constructeurs) ; tous les paramètres avec valeur par défaut doivent être placés à la fin de la liste.
 
 ### Point d'entrée `main`
 

@@ -31,6 +31,7 @@ typedef struct {
     SemaType *return_type;
     SemaType **param_types;
     size_t param_count;
+    size_t min_param_count;
 } OpSymbol;
 
 // État global de l'analyseur sémantique pendant la vérification d'un fichier.
@@ -673,6 +674,44 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
 // =========================================================================
 
 static SemaType *check_expr(Sema *s, Expr *expr);
+
+// Renvoie le nombre de paramètres obligatoires (sans valeur par défaut).
+static size_t count_required_params(const Param *params, size_t count) {
+    size_t req = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (params[i].default_value == NULL) {
+            req++;
+        }
+    }
+    return req;
+}
+
+// Vérifie le typage des expressions par défaut d'une liste de paramètres.
+// Évaluées sans `self` ni portée locale (car injectées sur le site d'appel).
+static void check_param_defaults(Sema *s, const Param *params, size_t count) {
+    TypeDecl *saved_type = s->current_type;
+    SemaType *saved_ext = s->current_ext_self;
+    s->current_type = NULL;
+    s->current_ext_self = NULL;
+    for (size_t i = 0; i < count; i++) {
+        if (params[i].default_value == NULL) {
+            continue;
+        }
+        SemaType *pt = resolve_type(s, params[i].type);
+        SemaType *dt = check_expr(s, params[i].default_value);
+        if (!types_compatible(s, pt, dt)) {
+            char p_s[64], d_s[64], buf[256];
+            sema_type_format(pt, p_s, sizeof(p_s));
+            sema_type_format(dt, d_s, sizeof(d_s));
+            snprintf(buf, sizeof(buf),
+                     "valeur par défaut incompatible pour le paramètre '%.*s' : '%s' attendu, '%s' trouvé",
+                     (int)params[i].name.length, params[i].name.start, p_s, d_s);
+            sema_error(s, params[i].default_value->line, params[i].default_value->col, buf);
+        }
+    }
+    s->current_type = saved_type;
+    s->current_ext_self = saved_ext;
+}
 static void check_block(Sema *s, Stmt *block, bool create_scope);
 
 // Vérifie les interpolations `{nom_var}` dans une chaîne passée à `print(...)`.
@@ -816,13 +855,22 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                                  (int)owner->name.length, owner->name.start);
                         sema_error(s, mname.line, mname.col, buf);
                     }
-                    if (expr->as.call.arg_count != m->op.param_count) {
+                    size_t min_args = count_required_params(m->op.params, m->op.param_count);
+                    if (expr->as.call.arg_count < min_args || expr->as.call.arg_count > m->op.param_count) {
                         char buf[256];
-                        snprintf(buf, sizeof(buf),
-                                 "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
-                                 (int)static_td->name.length, static_td->name.start,
-                                 (int)mname.length, mname.start,
-                                 m->op.param_count, expr->as.call.arg_count);
+                        if (min_args == m->op.param_count) {
+                            snprintf(buf, sizeof(buf),
+                                     "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                                     (int)static_td->name.length, static_td->name.start,
+                                     (int)mname.length, mname.start,
+                                     m->op.param_count, expr->as.call.arg_count);
+                        } else {
+                            snprintf(buf, sizeof(buf),
+                                     "méthode '%.*s.%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                                     (int)static_td->name.length, static_td->name.start,
+                                     (int)mname.length, mname.start,
+                                     min_args, m->op.param_count, expr->as.call.arg_count);
+                        }
                         sema_error(s, expr->line, expr->col, buf);
                         return resolve_type(s, m->op.return_type);
                     }
@@ -994,12 +1042,20 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             // Vérifie s'il existe une méthode d'extension (`extend i32`, `extend String`, etc.)
             MethodDecl *em = find_extend_method(s, obj_type, mname.start, mname.length);
             if (em != NULL) {
-                if (expr->as.call.arg_count != em->op.param_count) {
+                size_t min_args = count_required_params(em->op.params, em->op.param_count);
+                if (expr->as.call.arg_count < min_args || expr->as.call.arg_count > em->op.param_count) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf),
-                             "méthode d'extension '%.*s' attend %zu argument(s), mais %zu fourni(s)",
-                             (int)mname.length, mname.start,
-                             em->op.param_count, expr->as.call.arg_count);
+                    if (min_args == em->op.param_count) {
+                        snprintf(buf, sizeof(buf),
+                                 "méthode d'extension '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                                 (int)mname.length, mname.start,
+                                 em->op.param_count, expr->as.call.arg_count);
+                    } else {
+                        snprintf(buf, sizeof(buf),
+                                 "méthode d'extension '%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                                 (int)mname.length, mname.start,
+                                 min_args, em->op.param_count, expr->as.call.arg_count);
+                    }
                     sema_error(s, expr->line, expr->col, buf);
                     return resolve_type(s, em->op.return_type);
                 }
@@ -1052,13 +1108,22 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                      (int)mname.length, mname.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mname.line, mname.col, buf);
         }
-        if (expr->as.call.arg_count != m->op.param_count) {
+        size_t min_args = count_required_params(m->op.params, m->op.param_count);
+        if (expr->as.call.arg_count < min_args || expr->as.call.arg_count > m->op.param_count) {
             char buf[256];
-            snprintf(buf, sizeof(buf),
-                     "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
-                     (int)td->name.length, td->name.start,
-                     (int)mname.length, mname.start,
-                     m->op.param_count, expr->as.call.arg_count);
+            if (min_args == m->op.param_count) {
+                snprintf(buf, sizeof(buf),
+                         "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                         (int)td->name.length, td->name.start,
+                         (int)mname.length, mname.start,
+                         m->op.param_count, expr->as.call.arg_count);
+            } else {
+                snprintf(buf, sizeof(buf),
+                         "méthode '%.*s.%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                         (int)td->name.length, td->name.start,
+                         (int)mname.length, mname.start,
+                         min_args, m->op.param_count, expr->as.call.arg_count);
+            }
             sema_error(s, expr->line, expr->col, buf);
             return resolve_type(s, m->op.return_type);
         }
@@ -1134,16 +1199,24 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     // Constructeur d'un `type` : `Player(args...)`
     TypeDecl *td = find_type(s, name.start, name.length);
     if (td != NULL) {
-        size_t expected_params = (td->ctor != NULL) ? td->ctor->param_count : 0;
-        if (expr->as.call.arg_count != expected_params) {
+        size_t max_params = (td->ctor != NULL) ? td->ctor->param_count : 0;
+        size_t min_params = (td->ctor != NULL)
+            ? count_required_params(td->ctor->params, td->ctor->param_count) : 0;
+        if (expr->as.call.arg_count < min_params || expr->as.call.arg_count > max_params) {
             char buf[256];
-            snprintf(buf, sizeof(buf),
-                     "constructeur '%.*s' attend %zu argument(s), mais %zu fourni(s)",
-                     (int)name.length, name.start, expected_params, expr->as.call.arg_count);
+            if (min_params == max_params) {
+                snprintf(buf, sizeof(buf),
+                         "constructeur '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                         (int)name.length, name.start, max_params, expr->as.call.arg_count);
+            } else {
+                snprintf(buf, sizeof(buf),
+                         "constructeur '%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                         (int)name.length, name.start, min_params, max_params, expr->as.call.arg_count);
+            }
             sema_error(s, expr->line, expr->col, buf);
             return make_struct_type(s->arena, td->name.start, td->name.length);
         }
-        for (size_t i = 0; i < expected_params; i++) {
+        for (size_t i = 0; i < expr->as.call.arg_count; i++) {
             SemaType *arg_t = check_expr(s, expr->as.call.args[i]);
             SemaType *param_t = resolve_type(s, td->ctor->params[i].type);
             if (!types_compatible(s, param_t, arg_t)) {
@@ -1169,11 +1242,18 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
-    if (expr->as.call.arg_count != op->param_count) {
+    if (expr->as.call.arg_count < op->min_param_count || expr->as.call.arg_count > op->param_count) {
         char buf[256];
-        snprintf(buf, sizeof(buf),
-                 "fonction '%.*s' attend %zu argument(s), mais %zu fourni(s)",
-                 (int)name.length, name.start, op->param_count, expr->as.call.arg_count);
+        if (op->min_param_count == op->param_count) {
+            snprintf(buf, sizeof(buf),
+                     "fonction '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                     (int)name.length, name.start, op->param_count, expr->as.call.arg_count);
+        } else {
+            snprintf(buf, sizeof(buf),
+                     "fonction '%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                     (int)name.length, name.start, op->min_param_count, op->param_count,
+                     expr->as.call.arg_count);
+        }
         sema_error(s, expr->line, expr->col, buf);
         return op->return_type;
     }
@@ -2577,6 +2657,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         sym->length = decl->name.length;
         sym->return_type = resolve_type(&s, decl->return_type);
         sym->param_count = decl->param_count;
+        sym->min_param_count = count_required_params(decl->params, decl->param_count);
         sym->param_types = NULL;
         if (decl->param_count > 0) {
             sym->param_types = (SemaType **)malloc(decl->param_count * sizeof(SemaType *));
@@ -2586,9 +2667,10 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
     }
 
-    // Passe 2 : vérifier le corps de chaque `op` (sauf les prototypes `extern "C"`)
+    // Passe 2 : vérifier le corps de chaque `op` (et les valeurs par défaut)
     for (size_t i = 0; i < program->op_count; i++) {
         OpDecl *decl = program->ops[i];
+        check_param_defaults(&s, decl->params, decl->param_count);
         if (decl->is_extern || decl->body == NULL) {
             continue;
         }
@@ -2632,6 +2714,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
 
         if (td->ctor != NULL) {
+            check_param_defaults(&s, td->ctor->params, td->ctor->param_count);
             s.in_ctor = true;
             s.current_return_type = make_simple_type(arena, STYPE_VOID);
             push_scope(&s);
@@ -2646,6 +2729,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
 
         for (size_t m = 0; m < td->method_count; m++) {
             OpDecl *op = &td->methods[m].op;
+            check_param_defaults(&s, op->params, op->param_count);
             s.in_static_method = td->methods[m].is_static;
             s.current_return_type = resolve_type(&s, op->return_type);
             push_scope(&s);
@@ -2667,6 +2751,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         s.current_ext_self = s.extend_types[i];
         for (size_t m = 0; m < ext->method_count; m++) {
             OpDecl *op = &ext->methods[m].op;
+            check_param_defaults(&s, op->params, op->param_count);
             s.in_static_method = ext->methods[m].is_static;
             s.current_return_type = resolve_type(&s, op->return_type);
             push_scope(&s);

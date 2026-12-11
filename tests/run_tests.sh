@@ -1293,4 +1293,119 @@ grep -q "^    else {" "$tmp_file"
 grep -q "^        print(\"a\\\\n\")" "$tmp_file"
 echo "PASS: crux fmt formate indentation 4 espaces et coupe '} else {'"
 
+# 61. Phase 6.1 : Paramètres par défaut (fonctions, méthodes, static, extend, constructeurs, optionnels)
+cat > "$tmp_file" << 'EOF'
+op i32 add(i32 a, i32 b = 10, i32 c = 100) {
+    return a + b + c
+}
+
+op String greet(String name = "monde", ?i32 count = none) {
+    var i32 n = count else 1
+    return "{name}:{n}"
+}
+
+type Box {
+    +var i32 w = 0
+    +var i32 h = 0
+
+    Box(i32 w = 5, i32 h = 10) {
+        self.w = w
+        self.h = h
+    }
+
+    +op i32 area(i32 scale = 1) {
+        return self.w * self.h * scale
+    }
+
+    +static op i32 default_score(i32 bonus = 7) {
+        return 40 + bonus
+    }
+}
+
+extend i32 {
+    +op i32 bump(i32 delta = 1) {
+        return self + delta
+    }
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var i32 s1 = add(1)
+        var i32 s2 = add(1, 2)
+        var i32 s3 = add(1, 2, 3)
+        var String g1 = greet()
+        var String g2 = greet("Crux")
+        var String g3 = greet("Crux", 3)
+        var Box b1 = Box()
+        var Box b2 = Box(2)
+        var Box b3 = Box(2, 3)
+        var i32 n = 41
+        print("{s1},{s2},{s3}|{g1},{g2},{g3}|{b1.area()},{b2.area(2)},{b3.area()}|{Box.default_score()},{Box.default_score(2)}|{n.bump()},{n.bump(9)}\n")
+    }
+    return 0
+}
+EOF
+run_def=$(./crux run "$tmp_file")
+if [[ "$run_def" != "111,103,6|monde:1,Crux:1,Crux:3|50,40,6|47,42|42,50" ]]; then
+    echo "FAIL: paramètres par défaut attendu '111,103,6|monde:1,Crux:1,Crux:3|50,40,6|47,42|42,50', obtenu '$run_def'"
+    exit 1
+fi
+echo "PASS: paramètres par défaut (fonctions, méthodes, static, extend, constructeurs, ?T)"
+
+# 62. Phase 6.1 : paramètre obligatoire après paramètre par défaut doit être rejeté
+cat > "$tmp_file" << 'EOF'
+op i32 bad(i32 a = 1, i32 b) {
+    return a + b
+}
+op i32 main(List<String> args) {
+    return bad(1, 2)
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: parser aurait dû rejeter un paramètre obligatoire après un paramètre par défaut"
+    exit 1
+fi
+echo "PASS: parser rejette un paramètre obligatoire après un paramètre par défaut"
+
+# 63. Phase 6.1 : type de valeur par défaut incompatible et arité invalide rejetés par sema
+cat > "$tmp_file" << 'EOF'
+op i32 bad_type(i32 a = "texte") {
+    return a
+}
+op i32 main(List<String> args) {
+    return bad_type()
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter une valeur par défaut de type incompatible"
+    exit 1
+fi
+
+cat > "$tmp_file" << 'EOF'
+op i32 need_one(i32 a, i32 b = 2) {
+    return a + b
+}
+op i32 main(List<String> args) {
+    return need_one()
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un appel sans argument obligatoire"
+    exit 1
+fi
+
+cat > "$tmp_file" << 'EOF'
+op i32 need_one(i32 a, i32 b = 2) {
+    return a + b
+}
+op i32 main(List<String> args) {
+    return need_one(1, 2, 3)
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: sema aurait dû rejeter un appel avec trop d'arguments"
+    exit 1
+fi
+echo "PASS: sema rejette valeur par défaut incompatible et arité invalide"
+
 echo "=== Tous les tests sont passés ==="

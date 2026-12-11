@@ -1035,6 +1035,7 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
     Param *params = NULL;
     size_t count = 0;
     size_t cap = 0;
+    bool seen_default = false;
 
     if (!check(p, TOKEN_RPAREN)) {
         for (;;) {
@@ -1044,6 +1045,16 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
             }
             params[count].type = parse_type(p);
             params[count].name = expect(p, TOKEN_IDENT, "Nom de paramètre attendu");
+            if (match(p, TOKEN_EQ)) {
+                params[count].default_value = parse_expr(p);
+                seen_default = true;
+            } else {
+                params[count].default_value = NULL;
+                if (seen_default) {
+                    parser_error(p, params[count].name,
+                                 "Un paramètre obligatoire ne peut pas suivre un paramètre par défaut");
+                }
+            }
             count++;
             if (!match(p, TOKEN_COMMA)) {
                 break;

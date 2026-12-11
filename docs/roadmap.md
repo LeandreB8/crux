@@ -42,12 +42,20 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 ## Phase 5 — v0.5 : Outillage & Expérience développeur (IDE)
 - [x] Logo officiel de Crux (SVG/PNG) + icône des fichiers `.crx` dans VS Code
 - [x] Snippets d'autocomplétion VS Code (`i8..i64`, `u8..u64`, `f32`/`f64`, blocs `op`/`type`/`for`/`switch`/`mem`)
-- [x] Serveur LSP intégré (`crux lsp`) : diagnostics d'erreurs en temps réel, autocomplétion contextuelle (`p.`), hover (type au survol) + client VS Code (`extension.js`)
+- [x] Formateur automatique (`crux fmt`) + Format Document dans VS Code
+- [x] Serveur LSP intégré (`crux lsp`) : diagnostics temps réel (debounce), autocomplétion, hover riche, Go-to-Definition, Outline, Signature Help + client VS Code (`extension.js`)
 
-## Phase 6 — v0.6 : Bibliothèque standard (`std/`) écrite en Crux
+## Phase 6 — v0.6 : Confort langage & Bibliothèque standard (`std/`)
+- [x] Paramètres par défaut dans les fonctions, méthodes et constructeurs (`op void greet(String name = "monde")`)
 - [ ] Résolution `import std/<module>` par le compilateur
 - [ ] `std/math` : `PI`, `E`, `abs`, `min`, `max`, `clamp`, `sqrt`, `pow`, `sin`, `cos`, `floor`, `ceil`
 - [ ] `std/time` : `now_ms()`, `now_ns()`, `sleep_ms()`, `type Stopwatch`
 - [ ] `std/random` : générateur `Rng` (xorshift64), `range(min, max)`, `next_f64()`
 - [ ] `std/str` : `extend String` (`is_empty`, `contains`, `starts_with`, `trim`, `split`, `parse_i32`)
 - [ ] `std/os` : `env()`, `exit()`, `cwd()`, `exec()`
+
+## Phase 7 — v0.7 : Performances, Optimisations & Benchmarks (vitesse & mémoire)
+- [ ] Mode `--release` sur `crux build` / `crux run` (`-O3 -march=native -flto -DNDEBUG`, suppression des vérifications redondantes)
+- [ ] Optimisations Codegen C : constantes repliées à la compilation (constant folding), interpolation `String` en un seul buffer (sans allocations intermédiaires), inlining des petites méthodes
+- [ ] Optimisations mémoire : pools / réutilisation des arènes `mem { ... }`, audit zéro fuite (AddressSanitizer / Valgrind) et empreinte RAM minimale sur `List`/`Dict`/`Set`
+- [ ] Suite de benchmarks complète **Crux vs C / Rust / Go / Python** (vitesse CPU + pic mémoire RSS) sur calculs, strings, structures de données et POO

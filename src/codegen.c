@@ -962,6 +962,20 @@ static void emit_expr_for_type(Codegen *cg, const Expr *expr, const TypeExpr *ex
     emit_expr(cg, expr);
 }
 
+// Émet les arguments d'un appel en complétant les paramètres manquants avec leurs valeurs par défaut.
+static void emit_call_args(Codegen *cg, Expr *const *args, size_t arg_count,
+                           const Param *params, size_t param_count, bool leading_comma) {
+    size_t total = (params != NULL && param_count > arg_count) ? param_count : arg_count;
+    for (size_t i = 0; i < total; i++) {
+        if (leading_comma || i > 0) {
+            fputs(", ", cg->out);
+        }
+        const TypeExpr *pt = (params != NULL && i < param_count) ? params[i].type : NULL;
+        const Expr *arg_expr = (i < arg_count) ? args[i] : params[i].default_value;
+        emit_expr_for_type(cg, arg_expr, pt);
+    }
+}
+
 // Émet `expr` en l'enveloppant dans `CrxOpt_<T>` ou cast d'upcasting selon un SemaType attendu.
 static void emit_expr_for_sema_type(Codegen *cg, const Expr *expr, const SemaType *expected) {
     if (expected != NULL && expected->kind == STYPE_POINTER &&
@@ -1291,13 +1305,8 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                         fprintf(cg->out, "crx_static_op_%.*s_%.*s(",
                                 (int)owner->name.length, owner->name.start,
                                 (int)mname.length, mname.start);
-                        for (size_t i = 0; i < expr->as.call.arg_count; i++) {
-                            if (i > 0) {
-                                fputs(", ", cg->out);
-                            }
-                            const TypeExpr *pt = (i < m->op.param_count) ? m->op.params[i].type : NULL;
-                            emit_expr_for_type(cg, expr->as.call.args[i], pt);
-                        }
+                        emit_call_args(cg, expr->as.call.args, expr->as.call.arg_count,
+                                       m->op.params, m->op.param_count, false);
                         fputs(")", cg->out);
                         break;
                     }
@@ -1312,13 +1321,9 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     } else {
                         emit_self_arg(cg, obj);
                     }
-                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
-                        fputs(", ", cg->out);
-                        const TypeExpr *pt = (m != NULL && i < m->op.param_count)
-                                                 ? m->op.params[i].type
-                                                 : NULL;
-                        emit_expr_for_type(cg, expr->as.call.args[i], pt);
-                    }
+                    emit_call_args(cg, expr->as.call.args, expr->as.call.arg_count,
+                                   (m != NULL) ? m->op.params : NULL,
+                                   (m != NULL) ? m->op.param_count : 0, true);
                     fputs(")", cg->out);
                     break;
                 }
@@ -1330,11 +1335,8 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                     emit_type_suffix(cg, ext->target_type);
                     fprintf(cg->out, "_%.*s(", (int)mname.length, mname.start);
                     emit_expr(cg, obj);
-                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
-                        fputs(", ", cg->out);
-                        const TypeExpr *pt = (i < em->op.param_count) ? em->op.params[i].type : NULL;
-                        emit_expr_for_type(cg, expr->as.call.args[i], pt);
-                    }
+                    emit_call_args(cg, expr->as.call.args, expr->as.call.arg_count,
+                                   em->op.params, em->op.param_count, true);
                     fputs(")", cg->out);
                     break;
                 }
@@ -1364,15 +1366,9 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                 const TypeDecl *td = cg_find_type(cg, cname.start, cname.length);
                 if (td != NULL) {
                     fprintf(cg->out, "crx_new_%.*s(", (int)cname.length, cname.start);
-                    for (size_t i = 0; i < expr->as.call.arg_count; i++) {
-                        if (i > 0) {
-                            fputs(", ", cg->out);
-                        }
-                        const TypeExpr *pt = (td->ctor != NULL && i < td->ctor->param_count)
-                                                 ? td->ctor->params[i].type
-                                                 : NULL;
-                        emit_expr_for_type(cg, expr->as.call.args[i], pt);
-                    }
+                    emit_call_args(cg, expr->as.call.args, expr->as.call.arg_count,
+                                   (td->ctor != NULL) ? td->ctor->params : NULL,
+                                   (td->ctor != NULL) ? td->ctor->param_count : 0, false);
                     fputs(")", cg->out);
                     break;
                 }
@@ -1386,15 +1382,9 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
 
             emit_expr(cg, expr->as.call.callee);
             fputs("(", cg->out);
-            for (size_t i = 0; i < expr->as.call.arg_count; i++) {
-                if (i > 0) {
-                    fputs(", ", cg->out);
-                }
-                const TypeExpr *param_type = (callee_op != NULL && i < callee_op->param_count)
-                                                 ? callee_op->params[i].type
-                                                 : NULL;
-                emit_expr_for_type(cg, expr->as.call.args[i], param_type);
-            }
+            emit_call_args(cg, expr->as.call.args, expr->as.call.arg_count,
+                           (callee_op != NULL) ? callee_op->params : NULL,
+                           (callee_op != NULL) ? callee_op->param_count : 0, false);
             fputs(")", cg->out);
             break;
         }

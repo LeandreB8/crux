@@ -268,6 +268,7 @@ typedef struct {
 typedef struct {
     TypeExpr *type;
     Token name;
+    Expr *default_value; // NULL si paramètre obligatoire
 } Param;
 
 typedef struct {
