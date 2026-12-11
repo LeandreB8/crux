@@ -609,6 +609,11 @@ Import: `import std/json` — provides `Json`:
 * `Json.get_raw(src, key) -> ?String`: extracts a nested JSON object/array as raw JSON
 * `Json.escape(String s) -> String`, `Json.quote(String s) -> String`
 
+#### `std/net`
+Import: `import std/net` — provides `TcpListener` and `TcpStream`:
+* `TcpListener.bind(String host, i32 port) -> !TcpListener`, `.local_port() -> i32`, `.accept() -> !TcpStream`, `.close()`
+* `TcpStream.connect(String host, i32 port) -> !TcpStream`, `.write(String data) -> !i64`, `.read(i64 max_bytes = 4096) -> !String`, `.close()`
+
 ---
 
 ## 13. C Interoperability (`extern "C"`)

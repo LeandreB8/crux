@@ -1,0 +1,77 @@
+// Crux Standard Library: std/net
+// POSIX TCP networking: TcpListener and TcpStream.
+
+extern "C" {
+    op !i32 crx_net_tcp_listen(String host, i32 port)
+    op i32 crx_net_tcp_local_port(i32 fd)
+    op !i32 crx_net_tcp_accept(i32 fd)
+    op !i32 crx_net_tcp_connect(String host, i32 port)
+    op !i64 crx_net_tcp_write(i32 fd, String data)
+    op !String crx_net_tcp_read(i32 fd, i64 max_bytes)
+    op void crx_net_close(i32 fd)
+}
+
+type TcpStream {
+    -var i32 fd
+
+    TcpStream(i32 fd) {
+        self.fd = fd
+    }
+
+    +static op !TcpStream connect(String host, i32 port) {
+        var i32 fd = crx_net_tcp_connect(host, port) catch err {
+            return err
+        }
+        return TcpStream(fd)
+    }
+
+    +op !i64 write(String data) {
+        var i64 n = crx_net_tcp_write(self.fd, data) catch err {
+            return err
+        }
+        return n
+    }
+
+    +op !String read(i64 max_bytes = 4096) {
+        var String chunk = crx_net_tcp_read(self.fd, max_bytes) catch err {
+            return err
+        }
+        return chunk
+    }
+
+    +op void close() {
+        crx_net_close(self.fd)
+        self.fd = -1
+    }
+}
+
+type TcpListener {
+    -var i32 fd
+
+    TcpListener(i32 fd) {
+        self.fd = fd
+    }
+
+    +static op !TcpListener bind(String host, i32 port) {
+        var i32 fd = crx_net_tcp_listen(host, port) catch err {
+            return err
+        }
+        return TcpListener(fd)
+    }
+
+    +op i32 local_port() {
+        return crx_net_tcp_local_port(self.fd)
+    }
+
+    +op !TcpStream accept() {
+        var i32 cfd = crx_net_tcp_accept(self.fd) catch err {
+            return err
+        }
+        return TcpStream(cfd)
+    }
+
+    +op void close() {
+        crx_net_close(self.fd)
+        self.fd = -1
+    }
+}

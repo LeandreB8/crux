@@ -1955,4 +1955,40 @@ if [[ "$json_out" != "true,false|Crux|8|3.14|true|crx|\"a\\\"b\"" ]]; then
 fi
 echo "PASS: std/json (is_valid, get_string/i64/f64/bool/raw, escape, quote)"
 
+# 78. Phase 8.5b : std/net (TcpListener + TcpStream loopback round-trip on 127.0.0.1:0)
+cat > "$tmp_file" << 'EOF'
+import std/net
+
+op i32 main(List<String> args) {
+    var TcpListener srv = TcpListener.bind("127.0.0.1", 0) catch err {
+        print("bind err: {err}\n")
+        return 1
+    }
+    var i32 port = srv.local_port()
+    var TcpStream client = TcpStream.connect("127.0.0.1", port) catch err {
+        print("connect err: {err}\n")
+        return 1
+    }
+    var TcpStream peer = srv.accept() catch err {
+        print("accept err: {err}\n")
+        return 1
+    }
+    var i64 sent = client.write("ping-crux") catch err { return 1 }
+    var String req = peer.read(64) catch err { return 1 }
+    var i64 _rep = peer.write("pong:{req}") catch err { return 1 }
+    var String resp = client.read(64) catch err { return 1 }
+    client.close()
+    peer.close()
+    srv.close()
+    print("{sent}|{req}|{resp}\n")
+    return 0
+}
+EOF
+net_out=$(./crux run "$tmp_file")
+if [[ "$net_out" != "9|ping-crux|pong:ping-crux" ]]; then
+    echo "FAIL: std/net expected '9|ping-crux|pong:ping-crux', got '$net_out'"
+    exit 1
+fi
+echo "PASS: std/net (TcpListener + TcpStream loopback round-trip)"
+
 echo "=== Tous les tests sont passés ==="
