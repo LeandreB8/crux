@@ -1,5 +1,8 @@
 #include "codegen.h"
 
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -684,26 +687,70 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    return r;\n", out);
     fputs("}\n\n", out);
 
+    fputs("static inline CrxString crx_str_join(CrxArena *arena, size_t count, const CrxString *parts) {\n", out);
+    fputs("    uint64_t total = 0;\n", out);
+    fputs("    for (size_t i = 0; i < count; i++) total += parts[i].len;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)total + 1u);\n", out);
+    fputs("    uint64_t off = 0;\n", out);
+    fputs("    for (size_t i = 0; i < count; i++) {\n", out);
+    fputs("        if (parts[i].len > 0) {\n", out);
+    fputs("            memcpy(buf + off, parts[i].data, (size_t)parts[i].len);\n", out);
+    fputs("            off += parts[i].len;\n", out);
+    fputs("        }\n", out);
+    fputs("    }\n", out);
+    fputs("    buf[total] = '\\0';\n", out);
+    fputs("    CrxString r = { buf, total };\n", out);
+    fputs("    return r;\n", out);
+    fputs("}\n\n", out);
+
     fputs("static inline void crx_print_str(CrxString s) {\n", out);
     fputs("    if (s.len > 0) fwrite(s.data, 1, (size_t)s.len, stdout);\n", out);
     fputs("}\n\n", out);
 
+    fputs("static inline void crx_print_u64(uint64_t v) {\n", out);
+    fputs("    char tmp[24];\n", out);
+    fputs("    size_t pos = sizeof(tmp);\n", out);
+    fputs("    do { tmp[--pos] = (char)('0' + (v % 10u)); v /= 10u; } while (v != 0u);\n", out);
+    fputs("    fwrite(tmp + pos, 1, sizeof(tmp) - pos, stdout);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline void crx_print_i64(int64_t v) {\n", out);
+    fputs("    char tmp[24];\n", out);
+    fputs("    size_t pos = sizeof(tmp);\n", out);
+    fputs("    bool neg = (v < 0);\n", out);
+    fputs("    uint64_t u = neg ? ((uint64_t)(-(v + 1)) + 1u) : (uint64_t)v;\n", out);
+    fputs("    do { tmp[--pos] = (char)('0' + (u % 10u)); u /= 10u; } while (u != 0u);\n", out);
+    fputs("    if (neg) tmp[--pos] = '-';\n", out);
+    fputs("    fwrite(tmp + pos, 1, sizeof(tmp) - pos, stdout);\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline void crx_print_f64(double v) {\n", out);
+    fputs("    fprintf(stdout, \"%g\", v);\n", out);
+    fputs("}\n\n", out);
+
     fputs("static inline CrxString crx_str_from_i64(CrxArena *arena, int64_t v) {\n", out);
-    fputs("    char tmp[32];\n", out);
-    fputs("    int n = snprintf(tmp, sizeof(tmp), \"%\" PRId64, v);\n", out);
-    fputs("    if (n < 0) n = 0;\n", out);
-    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)n + 1u);\n", out);
-    fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
+    fputs("    char tmp[24];\n", out);
+    fputs("    size_t pos = sizeof(tmp);\n", out);
+    fputs("    bool neg = (v < 0);\n", out);
+    fputs("    uint64_t u = neg ? ((uint64_t)(-(v + 1)) + 1u) : (uint64_t)v;\n", out);
+    fputs("    do { tmp[--pos] = (char)('0' + (u % 10u)); u /= 10u; } while (u != 0u);\n", out);
+    fputs("    if (neg) tmp[--pos] = '-';\n", out);
+    fputs("    size_t n = sizeof(tmp) - pos;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, n + 1u);\n", out);
+    fputs("    memcpy(buf, tmp + pos, n);\n", out);
+    fputs("    buf[n] = '\\0';\n", out);
     fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
     fputs("    return r;\n", out);
     fputs("}\n\n", out);
 
     fputs("static inline CrxString crx_str_from_u64(CrxArena *arena, uint64_t v) {\n", out);
-    fputs("    char tmp[32];\n", out);
-    fputs("    int n = snprintf(tmp, sizeof(tmp), \"%\" PRIu64, v);\n", out);
-    fputs("    if (n < 0) n = 0;\n", out);
-    fputs("    char *buf = (char *)crx_arena_alloc(arena, (size_t)n + 1u);\n", out);
-    fputs("    memcpy(buf, tmp, (size_t)n + 1u);\n", out);
+    fputs("    char tmp[24];\n", out);
+    fputs("    size_t pos = sizeof(tmp);\n", out);
+    fputs("    do { tmp[--pos] = (char)('0' + (v % 10u)); v /= 10u; } while (v != 0u);\n", out);
+    fputs("    size_t n = sizeof(tmp) - pos;\n", out);
+    fputs("    char *buf = (char *)crx_arena_alloc(arena, n + 1u);\n", out);
+    fputs("    memcpy(buf, tmp + pos, n);\n", out);
+    fputs("    buf[n] = '\\0';\n", out);
     fputs("    CrxString r = { buf, (uint64_t)n };\n", out);
     fputs("    return r;\n", out);
     fputs("}\n\n", out);
@@ -1039,6 +1086,151 @@ static void emit_optional_helpers(FILE *out) {
 // =========================================================================
 
 static void emit_expr(Codegen *cg, const Expr *expr);
+
+// =========================================================================
+// Constant Folding (repliement des expressions constantes à la compilation)
+// =========================================================================
+
+// Tente d'évaluer une expression entière constante en `int64_t` sans UB.
+static bool try_fold_int(const Expr *expr, int64_t *out) {
+    if (expr == NULL) return false;
+    if (expr->resolved_type != NULL && expr->resolved_type->kind == STYPE_U64) {
+        return false;
+    }
+    if (expr->kind == EXPR_INT) {
+        char buf[64];
+        size_t len = expr->as.literal.token.length;
+        if (len == 0 || len >= sizeof(buf)) return false;
+        memcpy(buf, expr->as.literal.token.start, len);
+        buf[len] = '\0';
+        errno = 0;
+        char *endp = NULL;
+        long long v = strtoll(buf, &endp, 0);
+        if (errno != 0 || endp != buf + len) return false;
+        *out = (int64_t)v;
+        return true;
+    }
+    if (expr->kind == EXPR_UNARY && expr->as.unary.op == TOKEN_MINUS) {
+        int64_t v = 0;
+        if (!try_fold_int(expr->as.unary.operand, &v) || v == INT64_MIN) return false;
+        *out = -v;
+        return true;
+    }
+    if (expr->kind == EXPR_BINARY) {
+        int64_t l = 0, r = 0;
+        if (!try_fold_int(expr->as.binary.left, &l) || !try_fold_int(expr->as.binary.right, &r)) {
+            return false;
+        }
+        switch (expr->as.binary.op) {
+            case TOKEN_PLUS:
+                if ((r > 0 && l > INT64_MAX - r) || (r < 0 && l < INT64_MIN - r)) return false;
+                *out = l + r;
+                return true;
+            case TOKEN_MINUS:
+                if ((r < 0 && l > INT64_MAX + r) || (r > 0 && l < INT64_MIN + r)) return false;
+                *out = l - r;
+                return true;
+            case TOKEN_STAR: {
+                __int128 prod = (__int128)l * (__int128)r;
+                if (prod < INT64_MIN || prod > INT64_MAX) return false;
+                *out = (int64_t)prod;
+                return true;
+            }
+            case TOKEN_SLASH:
+                if (r == 0 || (l == INT64_MIN && r == -1)) return false;
+                *out = l / r;
+                return true;
+            case TOKEN_PERCENT:
+                if (r == 0 || (l == INT64_MIN && r == -1)) return false;
+                *out = l % r;
+                return true;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+// Tente d'évaluer une expression flottante constante en `double`.
+static bool try_fold_float(const Expr *expr, double *out) {
+    if (expr == NULL) return false;
+    if (expr->kind == EXPR_FLOAT) {
+        char buf[64];
+        size_t len = expr->as.literal.token.length;
+        if (len == 0 || len >= sizeof(buf)) return false;
+        memcpy(buf, expr->as.literal.token.start, len);
+        buf[len] = '\0';
+        errno = 0;
+        char *endp = NULL;
+        double v = strtod(buf, &endp);
+        if (errno != 0 || endp != buf + len) return false;
+        *out = v;
+        return true;
+    }
+    if (expr->kind == EXPR_UNARY && expr->as.unary.op == TOKEN_MINUS) {
+        double v = 0.0;
+        if (!try_fold_float(expr->as.unary.operand, &v)) return false;
+        *out = -v;
+        return true;
+    }
+    if (expr->kind == EXPR_BINARY) {
+        double l = 0.0, r = 0.0;
+        if (!try_fold_float(expr->as.binary.left, &l) || !try_fold_float(expr->as.binary.right, &r)) {
+            return false;
+        }
+        switch (expr->as.binary.op) {
+            case TOKEN_PLUS:  *out = l + r; return true;
+            case TOKEN_MINUS: *out = l - r; return true;
+            case TOKEN_STAR:  *out = l * r; return true;
+            case TOKEN_SLASH:
+                if (r == 0.0) return false;
+                *out = l / r;
+                return true;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+// Tente d'évaluer une expression booléenne constante.
+static bool try_fold_bool(const Expr *expr, bool *out) {
+    if (expr == NULL) return false;
+    if (expr->kind == EXPR_BOOL) {
+        *out = (expr->as.literal.token.kind == TOKEN_TRUE);
+        return true;
+    }
+    if (expr->kind == EXPR_UNARY && expr->as.unary.op == TOKEN_BANG) {
+        bool v = false;
+        if (!try_fold_bool(expr->as.unary.operand, &v)) return false;
+        *out = !v;
+        return true;
+    }
+    if (expr->kind == EXPR_BINARY) {
+        TokenKind op = expr->as.binary.op;
+        if (op == TOKEN_AMP_AMP || op == TOKEN_PIPE_PIPE) {
+            bool l = false, r = false;
+            if (!try_fold_bool(expr->as.binary.left, &l) || !try_fold_bool(expr->as.binary.right, &r)) {
+                return false;
+            }
+            *out = (op == TOKEN_AMP_AMP) ? (l && r) : (l || r);
+            return true;
+        }
+        int64_t li = 0, ri = 0;
+        if (try_fold_int(expr->as.binary.left, &li) && try_fold_int(expr->as.binary.right, &ri)) {
+            switch (op) {
+                case TOKEN_EQ_EQ:   *out = (li == ri); return true;
+                case TOKEN_BANG_EQ: *out = (li != ri); return true;
+                case TOKEN_LT:      *out = (li < ri);  return true;
+                case TOKEN_LT_EQ:   *out = (li <= ri); return true;
+                case TOKEN_GT:      *out = (li > ri);  return true;
+                case TOKEN_GT_EQ:   *out = (li >= ri); return true;
+                default: break;
+            }
+        }
+    }
+    return false;
+}
 static void emit_expr_as_string(Codegen *cg, const Expr *expr);
 
 // Émet un pointeur vers une instance de `type` pour un appel de méthode `obj.m(...)`.
@@ -1064,13 +1256,60 @@ static void emit_self_arg(Codegen *cg, const Expr *obj) {
     }
 }
 
-// Traduit un appel `print(expr)` en `crx_print_str(...)` sans `\n` automatique.
+// Émet l'affichage direct d'une expression sur stdout (zéro allocation pour primitives/littéraux).
+static void emit_print_part(Codegen *cg, const Expr *part) {
+    const SemaType *t = (part != NULL) ? part->resolved_type : NULL;
+    emit_indent(cg);
+    if (t != NULL) {
+        switch (t->kind) {
+            case STYPE_I8:
+            case STYPE_I16:
+            case STYPE_I32:
+            case STYPE_I64:
+            case STYPE_INT_UNTYPED:
+                fputs("crx_print_i64((int64_t)(", cg->out);
+                emit_expr(cg, part);
+                fputs("));\n", cg->out);
+                return;
+            case STYPE_U8:
+            case STYPE_U16:
+            case STYPE_U32:
+            case STYPE_U64:
+                fputs("crx_print_u64((uint64_t)(", cg->out);
+                emit_expr(cg, part);
+                fputs("));\n", cg->out);
+                return;
+            case STYPE_F32:
+            case STYPE_F64:
+            case STYPE_FLOAT_UNTYPED:
+                fputs("crx_print_f64((double)(", cg->out);
+                emit_expr(cg, part);
+                fputs("));\n", cg->out);
+                return;
+            case STYPE_CHAR:
+                fputs("putchar((int)(", cg->out);
+                emit_expr(cg, part);
+                fputs("));\n", cg->out);
+                return;
+            default:
+                break;
+        }
+    }
+    fputs("crx_print_str(", cg->out);
+    emit_expr_as_string(cg, part);
+    fputs(");\n", cg->out);
+}
+
+// Traduit un appel `print(expr)` en écriture directe sur stdout sans `\n` automatique.
 static void emit_print_call(Codegen *cg, const Expr *call_expr) {
     const Expr *arg = call_expr->as.call.args[0];
-    emit_indent(cg);
-    fputs("crx_print_str(", cg->out);
-    emit_expr_as_string(cg, arg);
-    fputs(");\n", cg->out);
+    if (arg != NULL && arg->kind == EXPR_INTERP) {
+        for (size_t i = 0; i < arg->as.interp.part_count; i++) {
+            emit_print_part(cg, arg->as.interp.parts[i]);
+        }
+        return;
+    }
+    emit_print_part(cg, arg);
 }
 
 // =========================================================================
@@ -1312,14 +1551,45 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             fputs("self", cg->out);
             break;
 
-        case EXPR_UNARY:
+        case EXPR_UNARY: {
+            int64_t fi = 0;
+            double ff = 0.0;
+            bool fb = false;
+            if (try_fold_int(expr, &fi)) {
+                fprintf(cg->out, "%" PRId64, fi);
+                break;
+            }
+            if (try_fold_float(expr, &ff)) {
+                fprintf(cg->out, "%.17g", ff);
+                break;
+            }
+            if (try_fold_bool(expr, &fb)) {
+                fputs(fb ? "true" : "false", cg->out);
+                break;
+            }
             fputs("(", cg->out);
             fputs(c_op_str(expr->as.unary.op), cg->out);
             emit_expr(cg, expr->as.unary.operand);
             fputs(")", cg->out);
             break;
+        }
 
         case EXPR_BINARY: {
+            int64_t fi = 0;
+            double ff = 0.0;
+            bool fb = false;
+            if (try_fold_int(expr, &fi)) {
+                fprintf(cg->out, "%" PRId64, fi);
+                break;
+            }
+            if (try_fold_float(expr, &ff)) {
+                fprintf(cg->out, "%.17g", ff);
+                break;
+            }
+            if (try_fold_bool(expr, &fb)) {
+                fputs(fb ? "true" : "false", cg->out);
+                break;
+            }
             const SemaType *lt = expr->as.binary.left->resolved_type;
             if (lt != NULL && lt->kind == STYPE_STRING) {
                 if (expr->as.binary.op == TOKEN_PLUS) {
@@ -1759,15 +2029,14 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
             } else if (n == 1) {
                 emit_expr_as_string(cg, expr->as.interp.parts[0]);
             } else {
-                for (size_t i = 0; i + 1 < n; i++) {
-                    fputs("crx_str_concat(_crx_active_arena, ", cg->out);
-                }
-                emit_expr_as_string(cg, expr->as.interp.parts[0]);
-                for (size_t i = 1; i < n; i++) {
-                    fputs(", ", cg->out);
+                fprintf(cg->out, "crx_str_join(_crx_active_arena, %zu, (const CrxString[]){ ", n);
+                for (size_t i = 0; i < n; i++) {
+                    if (i > 0) {
+                        fputs(", ", cg->out);
+                    }
                     emit_expr_as_string(cg, expr->as.interp.parts[i]);
-                    fputs(")", cg->out);
                 }
+                fputs(" })", cg->out);
             }
             break;
         }
@@ -2472,13 +2741,13 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             suf, suf, suf);
     fprintf(out,
             "static inline void crx_queue_%s_push(CrxQueue_%s *q, %s v) {\n"
-            "    if (q->len == q->cap) {\n"
+            "    if (CRX_UNLIKELY(q->len == q->cap)) {\n"
             "        uint64_t ncap = (q->cap == 0) ? 8 : q->cap * 2;\n"
             "        %s *nd = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
-            "        for (uint64_t i = 0; i < q->len; i++) nd[i] = q->data[(q->head + i) %% q->cap];\n"
+            "        for (uint64_t i = 0; i < q->len; i++) nd[i] = q->data[(q->head + i) & (q->cap - 1)];\n"
             "        q->data = nd; q->head = 0; q->cap = ncap;\n"
             "    }\n"
-            "    q->data[(q->head + q->len) %% q->cap] = v;\n"
+            "    q->data[(q->head + q->len) & (q->cap - 1)] = v;\n"
             "    q->len++;\n"
             "}\n",
             suf, suf, c_type, c_type, c_type, c_type);
@@ -2486,7 +2755,7 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             "static inline CrxOpt_%s crx_queue_%s_pop(CrxQueue_%s *q) {\n"
             "    if (q->len == 0) { CrxOpt_%s r = {0}; return r; }\n"
             "    %s v = q->data[q->head];\n"
-            "    q->head = (q->head + 1) %% q->cap;\n"
+            "    q->head = (q->head + 1) & (q->cap - 1);\n"
             "    q->len--;\n"
             "    CrxOpt_%s r = { .has_value = true, .value = v }; return r;\n"
             "}\n",
@@ -2972,9 +3241,11 @@ bool codegen_emit_c(const Program *program, FILE *out) {
     // 1. Prototypes des constructeurs, méthodes et fonctions (hors main)
     for (size_t i = 0; i < program->type_count; i++) {
         const TypeDecl *td = program->types[i];
+        fputs("static inline ", out);
         emit_ctor_signature(&cg, td);
         fputs(";\n", out);
         for (size_t m = 0; m < td->method_count; m++) {
+            fputs("static inline ", out);
             emit_method_signature(&cg, td, &td->methods[m]);
             fputs(";\n", out);
         }
@@ -2985,6 +3256,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
             continue;
         }
         for (size_t m = 0; m < ext->method_count; m++) {
+            fputs("static inline ", out);
             emit_extend_method_signature(&cg, ext, &ext->methods[m].op);
             fputs(";\n", out);
         }
@@ -2993,6 +3265,8 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         if (!is_main_op(program->ops[i])) {
             if (program->ops[i]->is_extern) {
                 fputs("extern ", out);
+            } else {
+                fputs("static inline ", out);
             }
             emit_op_signature(&cg, program->ops[i]);
             fputs(";\n", out);
@@ -3009,6 +3283,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         cg.in_main = false;
         cg.in_ctor = true;
         cg.mem_depth = 0;
+        fputs("static inline ", out);
         emit_ctor_signature(&cg, td);
         fputs(" {\n", out);
         cg.indent = 1;
@@ -3053,6 +3328,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
             cg.in_main = false;
             cg.in_ctor = false;
             cg.mem_depth = 0;
+            fputs("static inline ", out);
             emit_method_signature(&cg, td, md);
             fputs(" {\n", out);
             cg.indent = 1;
@@ -3082,6 +3358,7 @@ bool codegen_emit_c(const Program *program, FILE *out) {
             cg.in_main = false;
             cg.in_ctor = false;
             cg.mem_depth = 0;
+            fputs("static inline ", out);
             emit_extend_method_signature(&cg, ext, op);
             fputs(" {\n", out);
             cg.indent = 1;
@@ -3106,6 +3383,9 @@ bool codegen_emit_c(const Program *program, FILE *out) {
         cg.current_return_type = op->return_type;
         cg.in_main = is_main_op(op);
         cg.mem_depth = 0;
+        if (!cg.in_main) {
+            fputs("static inline ", out);
+        }
         emit_op_signature(&cg, op);
         fputs(" {\n", out);
 

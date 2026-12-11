@@ -1622,4 +1622,44 @@ if [[ "$rel_out" != "499500" ]]; then
 fi
 echo "PASS: mode --release (crux run --release et crux build --release)"
 
+# 71. Phase 7.2 : Optimisations Codegen C (constant folding, crx_str_join 1-buffer, static inline)
+cat > "$tmp_file" << 'EOF'
+op i32 square(i32 x) {
+    return x * x
+}
+
+op i32 main(List<String> args) {
+    mem {
+        var i32 folded = (10 + 20) * 3 - 6
+        var bool bfold = (2 < 5) && !false
+        var String msg = "a={folded},b={bfold},sq={square(5)}"
+        print("{msg}\n")
+    }
+    return 0
+}
+EOF
+c_opt=$(./crux emit-c "$tmp_file")
+if [[ "$c_opt" != *"int32_t folded = 84;"* ]]; then
+    echo "FAIL: constant folding entier non détecté dans emit-c"
+    exit 1
+fi
+if [[ "$c_opt" != *"bool bfold = true;"* ]]; then
+    echo "FAIL: constant folding booléen non détecté dans emit-c"
+    exit 1
+fi
+if [[ "$c_opt" != *"crx_str_join("* ]]; then
+    echo "FAIL: interpolation 1-buffer (crx_str_join) non détectée dans emit-c"
+    exit 1
+fi
+if [[ "$c_opt" != *"static inline int32_t square("* ]]; then
+    echo "FAIL: static inline sur op non détecté dans emit-c"
+    exit 1
+fi
+run_opt=$(./crux run "$tmp_file")
+if [[ "$run_opt" != "a=84,b=true,sq=25" ]]; then
+    echo "FAIL: codegen optimisé attendu 'a=84,b=true,sq=25', obtenu '$run_opt'"
+    exit 1
+fi
+echo "PASS: optimisations Codegen C (constant folding, crx_str_join, print 0-alloc, static inline)"
+
 echo "=== Tous les tests sont passés ==="
