@@ -1789,4 +1789,89 @@ cli_missing=$(./crux run 2>&1 || true)
 echo "$cli_missing" | grep -q "error: missing .crx file for command 'run'"
 echo "PASS: CLI unknown command and missing file diagnostics"
 
+# 75. Phase 8.3 : User-defined generics (type Box<T>, Pair<A, B>, op max_val<T>, nested Box<Box<i32>>, List<Box<i32>>)
+cat > "$tmp_file" << 'EOF'
+type Box<T> {
+    +var T value
+
+    Box(T value) {
+        self.value = value
+    }
+
+    +op T get() {
+        return self.value
+    }
+
+    +op void set(T v) {
+        self.value = v
+    }
+
+    +op String to_s() {
+        return "Box({self.value})"
+    }
+}
+
+type Pair<A, B> {
+    +var A first
+    +var B second
+
+    Pair(A first, B second) {
+        self.first = first
+        self.second = second
+    }
+
+    +op String to_s() {
+        return "({self.first}, {self.second})"
+    }
+}
+
+op T max_val<T>(T a, T b) {
+    if (a > b) {
+        return a
+    }
+    return b
+}
+
+op T identity<T>(T x) {
+    return x
+}
+
+op i32 main(List<String> args) {
+    var Box<i32> bi = Box<i32>(42)
+    bi.set(99)
+    var Box<String> bs = Box<String>("Crux")
+    var Box<Box<i32>> nested = Box<Box<i32>>(bi)
+    var Pair<String, i32> p = Pair<String, i32>("age", 21)
+    var i32 m1 = max_val<i32>(10, 25)
+    var f64 m2 = max_val<f64>(3.5, 1.2)
+    var String id = identity<String>("ok")
+    var List<Box<i32>> boxes = List<Box<i32>>()
+    boxes.push(bi)
+    print("{bi}|{bs}|{nested.get().get()}|{p}|{m1}|{m2}|{id}|{boxes[0].get()}\n")
+    return 0
+}
+EOF
+gen_out=$(./crux run "$tmp_file")
+if [[ "$gen_out" != "Box(99)|Box(Crux)|99|(age, 21)|25|3.5|ok|99" ]]; then
+    echo "FAIL: user generics expected 'Box(99)|Box(Crux)|99|(age, 21)|25|3.5|ok|99', got '$gen_out'"
+    exit 1
+fi
+
+# Reject wrong generic type argument count
+cat > "$tmp_file" << 'EOF'
+type Box<T> {
+    +var T value
+    Box(T value) { self.value = value }
+}
+op i32 main(List<String> args) {
+    var Box<i32, f64> bad = Box<i32, f64>(1)
+    return 0
+}
+EOF
+if ./crux check "$tmp_file" >/dev/null 2>&1; then
+    echo "FAIL: mono should reject Box<i32, f64> (wrong type arg count)"
+    exit 1
+fi
+echo "PASS: user-defined generics (monomorphization: Box<T>, Pair<A, B>, op<T>, nested, List<Box<i32>>)"
+
 echo "=== Tous les tests sont passés ==="

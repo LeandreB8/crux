@@ -1,5 +1,6 @@
 #include "sema.h"
 #include "diag.h"
+#include "mono.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2511,6 +2512,10 @@ static void check_stmt(Sema *s, Stmt *stmt) {
 
 // Checks an entire program in 2 passes (`op` signatures, then function bodies).
 bool sema_check_program(const char *filename, Program *program, Arena *arena) {
+    if (!mono_program(filename, program, arena)) {
+        return false;
+    }
+
     Sema s;
     memset(&s, 0, sizeof(Sema));
     s.filename = filename;

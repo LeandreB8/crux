@@ -2,6 +2,7 @@ CC      := gcc
 CFLAGS  := -std=c11 -Wall -Wextra -Werror -g -Isrc
 TARGET  := crux
 
+HDRS    := $(wildcard src/*.h)
 SRCS    := $(wildcard src/*.c)
 OBJS    := $(patsubst src/%.c, build/%.o, $(SRCS))
 
@@ -12,7 +13,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $^
 
-build/%.o: src/%.c | build
+build/%.o: src/%.c $(HDRS) | build
 	$(CC) $(CFLAGS) -c $< -o $@
 
 build:

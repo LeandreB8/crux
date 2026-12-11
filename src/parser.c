@@ -523,11 +523,91 @@ static Expr *parse_primary(Parser *p) {
     return NULL;
 }
 
-// Parses postfix operators: calls `f(...)`, member access `a.b`, and indexing `a[i]`.
+// Speculative lookahead: returns true if the current `<` starts a generic
+// type argument list `<T1, T2, ...>` immediately followed by `(`.
+static bool looks_like_generic_call(const Parser *p) {
+    if (!check(p, TOKEN_LT)) {
+        return false;
+    }
+    size_t idx = p->pos + 1;
+    int depth = 1;
+    while (idx < p->count && depth > 0) {
+        TokenKind k = p->tokens[idx].kind;
+        if (k == TOKEN_LT) {
+            depth++;
+        } else if (k == TOKEN_GT) {
+            depth--;
+        } else if (k == TOKEN_IDENT || is_primitive_type(k) ||
+                   k == TOKEN_STAR || k == TOKEN_QUESTION || k == TOKEN_BANG ||
+                   k == TOKEN_COMMA) {
+            // Valid token inside a type argument list.
+        } else {
+            return false;
+        }
+        idx++;
+    }
+    return depth == 0 && idx < p->count && p->tokens[idx].kind == TOKEN_LPAREN;
+}
+
+// Parses postfix operators: calls `f(...)`, generic calls `f<T>(...)`, member access `a.b`, and indexing `a[i]`.
 static Expr *parse_call(Parser *p) {
     Expr *expr = parse_primary(p);
 
     for (;;) {
+        if (expr != NULL && expr->kind == EXPR_IDENT && looks_like_generic_call(p)) {
+            advance(p); // consume '<'
+            TypeExpr **targs = NULL;
+            size_t tcount = 0;
+            size_t tcap = 0;
+            for (;;) {
+                if (tcount == tcap) {
+                    tcap = (tcap == 0) ? 4 : tcap * 2;
+                    targs = (TypeExpr **)realloc(targs, tcap * sizeof(TypeExpr *));
+                }
+                targs[tcount++] = parse_type(p);
+                if (!match(p, TOKEN_COMMA)) {
+                    break;
+                }
+            }
+            expect(p, TOKEN_GT, "expected '>' after generic type arguments");
+            Token lparen = expect(p, TOKEN_LPAREN, "expected '(' after generic type arguments");
+
+            Expr **args = NULL;
+            size_t count = 0;
+            size_t cap = 0;
+            if (!check(p, TOKEN_RPAREN)) {
+                for (;;) {
+                    if (count == cap) {
+                        cap = (cap == 0) ? 4 : cap * 2;
+                        args = (Expr **)realloc(args, cap * sizeof(Expr *));
+                    }
+                    args[count++] = parse_expr(p);
+                    if (!match(p, TOKEN_COMMA)) {
+                        break;
+                    }
+                }
+            }
+            expect(p, TOKEN_RPAREN, "expected ')' after call arguments");
+
+            Expr *call = new_expr(p, EXPR_CALL, lparen);
+            call->line = expr->line;
+            call->col = expr->col;
+            call->as.call.callee = expr;
+            call->as.call.type_arg_count = tcount;
+            if (tcount > 0) {
+                call->as.call.type_args = (TypeExpr **)arena_alloc(p->arena, tcount * sizeof(TypeExpr *));
+                memcpy(call->as.call.type_args, targs, tcount * sizeof(TypeExpr *));
+            }
+            free(targs);
+            call->as.call.arg_count = count;
+            if (count > 0) {
+                call->as.call.args = (Expr **)arena_alloc(p->arena, count * sizeof(Expr *));
+                memcpy(call->as.call.args, args, count * sizeof(Expr *));
+            }
+            free(args);
+            expr = call;
+            continue;
+        }
         if (match(p, TOKEN_LPAREN)) {
             Token lparen = peek_at(p, 0);
             Expr **args = NULL;
@@ -1140,11 +1220,44 @@ static void parse_param_list(Parser *p, Param **out_params, size_t *out_count) {
     free(params);
 }
 
-// Parses a function declaration: `op ReturnType name(Type p1, ...) { ... }`.
+// Parses an optional generic type parameter list `<T, U, ...>`.
+static void parse_type_param_list(Parser *p, Token **out_params, size_t *out_count) {
+    *out_params = NULL;
+    *out_count = 0;
+    if (!match(p, TOKEN_LT)) {
+        return;
+    }
+    Token *tparams = NULL;
+    size_t count = 0;
+    size_t cap = 0;
+    for (;;) {
+        if (count == cap) {
+            cap = (cap == 0) ? 4 : cap * 2;
+            tparams = (Token *)realloc(tparams, cap * sizeof(Token));
+        }
+        tparams[count++] = expect(p, TOKEN_IDENT, "expected generic type parameter name");
+        if (!match(p, TOKEN_COMMA)) {
+            break;
+        }
+    }
+    expect(p, TOKEN_GT, "expected '>' after generic type parameters");
+    *out_count = count;
+    if (count > 0) {
+        *out_params = (Token *)arena_alloc(p->arena, count * sizeof(Token));
+        memcpy(*out_params, tparams, count * sizeof(Token));
+    }
+    free(tparams);
+}
+
+// Parses a function declaration: `op ReturnType name[<T, ...>](Type p1, ...) { ... }`.
 static OpDecl *parse_op_decl(Parser *p) {
     Token kw = expect(p, TOKEN_OP, "expected 'op' to declare a function");
     TypeExpr *return_type = parse_type(p);
     Token name = expect(p, TOKEN_IDENT, "expected function name");
+
+    Token *type_params = NULL;
+    size_t type_param_count = 0;
+    parse_type_param_list(p, &type_params, &type_param_count);
 
     Param *params = NULL;
     size_t count = 0;
@@ -1156,6 +1269,8 @@ static OpDecl *parse_op_decl(Parser *p) {
     OpDecl *decl = (OpDecl *)arena_alloc(p->arena, sizeof(OpDecl));
     decl->return_type = return_type;
     decl->name = name;
+    decl->type_params = type_params;
+    decl->type_param_count = type_param_count;
     decl->params = params;
     decl->param_count = count;
     decl->body = body;
@@ -1331,10 +1446,15 @@ static ExtendDecl *parse_extend_decl(Parser *p) {
     return decl;
 }
 
-// Parses a class/struct declaration: `type Name [: Parent] { fields, constructor, methods }`.
+// Parses a class/struct declaration: `type Name[<T, ...>] [: Parent] { fields, constructor, methods }`.
 static TypeDecl *parse_type_decl(Parser *p) {
     Token kw = expect(p, TOKEN_TYPE, "expected 'type'");
     Token name = expect(p, TOKEN_IDENT, "expected type name");
+
+    Token *type_params = NULL;
+    size_t type_param_count = 0;
+    parse_type_param_list(p, &type_params, &type_param_count);
+
     bool has_parent = false;
     Token parent_name = {0};
     if (match(p, TOKEN_COLON)) {
@@ -1447,6 +1567,8 @@ static TypeDecl *parse_type_decl(Parser *p) {
 
     TypeDecl *decl = (TypeDecl *)arena_alloc(p->arena, sizeof(TypeDecl));
     decl->name = name;
+    decl->type_params = type_params;
+    decl->type_param_count = type_param_count;
     decl->has_parent = has_parent;
     decl->parent_name = parent_name;
     decl->use_count = use_count;

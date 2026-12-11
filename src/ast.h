@@ -116,6 +116,8 @@ struct Expr {
         struct { TokenKind op; Expr *left; Expr *right; } binary;
         struct {
             Expr *callee;
+            TypeExpr **type_args;
+            size_t type_arg_count;
             Expr **args;
             size_t arg_count;
         } call;
@@ -274,6 +276,8 @@ typedef struct {
 typedef struct {
     TypeExpr *return_type;
     Token name;
+    Token *type_params;
+    size_t type_param_count;
     Param *params;
     size_t param_count;
     Stmt *body;     // NULL if `is_extern == true`
@@ -321,9 +325,11 @@ typedef struct {
     int col;
 } MixinDecl;
 
-// Class/struct declaration: `type Name [: Parent] { ... }`
+// Class/struct declaration: `type Name[<T, ...>] [: Parent] { ... }`
 typedef struct {
     Token name;
+    Token *type_params;
+    size_t type_param_count;
     bool has_parent;
     Token parent_name;
     Token *uses;
