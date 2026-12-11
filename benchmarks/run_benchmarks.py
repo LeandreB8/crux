@@ -4,10 +4,9 @@ Suite de benchmarks multi-langages pour Crux.
 
 Usage :
   python3 benchmarks/run_benchmarks.py --list
-  python3 benchmarks/run_benchmarks.py crux c cpp rust zc python
-  python3 benchmarks/run_benchmarks.py --all
+  python3 benchmarks/run_benchmarks.py --low-level --runs 5 --out docs/benchmarks.md
+  python3 benchmarks/run_benchmarks.py crux c cpp rust zc --baseline c
   python3 benchmarks/run_benchmarks.py --all --bench sieve fib --runs 5 --markdown
-  python3 benchmarks/run_benchmarks.py --all --out docs/benchmarks.md
 """
 
 import argparse
@@ -22,6 +21,9 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "benchmarks" / "src"
+
+LOW_LEVEL_LANGS = ("c", "crux", "zc", "cpp", "rust", "go")
+DISPLAY_ORDER = ("c", "crux", "zc", "cpp", "rust", "go", "java", "js", "python", "lua", "ruby")
 
 BENCHMARKS = [
     (
@@ -185,11 +187,11 @@ def print_catalog(langs: dict[str, dict]) -> None:
     print("\n=== Benchmarks disponibles ===")
     for bkey, title, _, expected in BENCHMARKS:
         print(f"  {bkey:<10} {title} (attendu: {expected})")
-    avail_list = " ".join(k for k, v in langs.items() if v["available"])
+    avail_ll = " ".join(k for k in LOW_LEVEL_LANGS if langs[k]["available"])
     print("\nExemples d'utilisation :")
-    print(f"  python3 benchmarks/run_benchmarks.py {avail_list}")
-    print("  python3 benchmarks/run_benchmarks.py --all --runs 3 --markdown")
-    print("  python3 benchmarks/run_benchmarks.py crux c rust zc --bench sieve particles")
+    print(f"  python3 benchmarks/run_benchmarks.py --low-level --out docs/benchmarks.md   ({avail_ll})")
+    print("  python3 benchmarks/run_benchmarks.py crux c cpp rust zc --baseline c")
+    print("  python3 benchmarks/run_benchmarks.py --all --runs 5 --markdown")
 
 
 def compile_bench(lang: str, info: dict, bench: str, build_dir: pathlib.Path) -> list[str] | None:
@@ -318,11 +320,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Suite de benchmarks multi-langages pour Crux (CPU + pic mémoire RSS)."
     )
-    parser.add_argument("languages", nargs="*", help="Langages à comparer (ex: crux c rust python zc)")
+    parser.add_argument("languages", nargs="*", help="Langages à comparer (ex: crux c cpp rust zc)")
     parser.add_argument("--list", action="store_true", help="Afficher les langages disponibles et quitter")
-    parser.add_argument("--all", action="store_true", help="Exécuter sur tous les langages disponibles")
+    parser.add_argument("--low-level", action="store_true", help="Sélectionner tous les langages bas niveau compilés disponibles (crux, c, cpp, rust, zc, go)")
+    parser.add_argument("--all", action="store_true", help="Exécuter sur tous les langages disponibles (low-level + high-level)")
+    parser.add_argument("--baseline", default="c", help="Langage de référence pour le ratio relatif (défaut: c)")
     parser.add_argument("--bench", nargs="+", help="Filtrer les benchmarks à exécuter")
-    parser.add_argument("--runs", type=int, default=3, help="Nombre d'exécutions par benchmark (défaut: 3)")
+    parser.add_argument("--runs", type=int, default=20, help="Nombre d'exécutions par benchmark (défaut: 20)")
     parser.add_argument("--zc-bin", default=None, help="Chemin vers l'exécutable zclang (optionnel)")
     parser.add_argument("--markdown", action="store_true", help="Afficher les tableaux triés en Markdown")
     parser.add_argument("-o", "--out", default=None, help="Écrire le rapport Markdown complet dans ce fichier")
@@ -330,11 +334,13 @@ def main() -> int:
 
     langs = detect_languages(args.zc_bin)
 
-    if args.list or (not args.all and not args.languages):
+    if args.list or (not args.all and not args.low_level and not args.languages):
         print_catalog(langs)
         return 0
 
-    if args.all:
+    if args.low_level:
+        selected = [k for k in LOW_LEVEL_LANGS if langs[k]["available"]]
+    elif args.all:
         selected = [k for k, v in langs.items() if v["available"]]
     else:
         selected = []
@@ -360,7 +366,12 @@ def main() -> int:
             print("Aucun benchmark correspondant.", file=sys.stderr)
             return 1
 
-    print(f"Langages sélectionnés : {', '.join(selected)} ({args.runs} runs/benchmark, médiane)\n")
+    # Ordonne les langages sélectionnés selon DISPLAY_ORDER (crux, zc, c, cpp, rust, ...)
+    selected.sort(key=lambda l: DISPLAY_ORDER.index(l) if l in DISPLAY_ORDER else 999)
+
+    baseline_lang = args.baseline if args.baseline in selected else None
+    ref_label = f"vs {baseline_lang.upper()}" if baseline_lang else "Relatif"
+    print(f"Langages sélectionnés : {', '.join(selected)} ({args.runs} runs/benchmark, temps médian, RSS moyen, ref: {ref_label})\n")
 
     # results[bench][lang] = (median_ms, median_rss_kb) ou None si échec
     results: dict[str, dict[str, tuple[float, int] | None]] = {}
@@ -387,45 +398,67 @@ def main() -> int:
                         times.append(ms)
                         rss_vals.append(rss)
                     med_ms = statistics.median(times)
-                    med_rss = int(statistics.median(rss_vals))
-                    results[bkey][lang] = (med_ms, med_rss)
+                    avg_rss = int(round(statistics.mean(rss_vals)))
+                    results[bkey][lang] = (med_ms, avg_rss)
                 except Exception as exc:
                     results[bkey][lang] = None
                     print(f"  {lang:<8} ERREUR ({exc})")
-            # Affiche le classement trié du plus rapide au plus lent
-            ranked = sorted(
-                [(l, r) for l, r in results[bkey].items() if r is not None],
-                key=lambda item: item[1][0],
-            )
-            best_ms = ranked[0][1][0] if ranked else 1.0
-            for idx, (l, (ms, rss)) in enumerate(ranked, 1):
-                ratio = ms / best_ms if best_ms > 0 else 1.0
-                print(f"  #{idx:<2} {l:<8} {ms:8.2f} ms ({ratio:6.2f}x)  |  RSS: {rss:7d} Ko")
+            # Affiche les résultats dans l'ordre fixe (c, crux, zc, ...) avec marqueur sur les meilleurs
+            valid = [(l, r) for l, r in results[bkey].items() if r is not None]
+            best_ms = min((r[0] for _, r in valid), default=1.0)
+            best_rss = min((r[1] for _, r in valid), default=1)
+            base_entry = results[bkey].get(baseline_lang) if baseline_lang else None
+            ref_ms = base_entry[0] if base_entry is not None else best_ms
+            ref_rss = base_entry[1] if base_entry is not None else best_rss
+            for l in selected:
+                r = results[bkey].get(l)
+                if r is None:
+                    continue
+                ms, rss = r
+                t_ratio = ms / ref_ms if ref_ms > 0 else 1.0
+                r_ratio = rss / ref_rss if ref_rss > 0 else 1.0
+                t_mark = "*" if ms == best_ms else " "
+                r_mark = "*" if rss == best_rss else " "
+                print(f"  {l:<8} {t_mark}{ms:8.2f} ms ({t_ratio:5.2f}x)  |  RSS moy: {r_mark}{rss:6d} Ko ({r_ratio:5.2f}x)")
             print()
 
     if args.markdown or args.out:
         md_lines: list[str] = []
         md_lines.append("# Benchmarks Crux\n")
+        ref_note = (
+            f"Les ratios (**Ratio temps** et **Ratio RSS**) prennent **{langs[baseline_lang]['label']}** comme référence fixe (`1.00×` ; `< 1.00×` = meilleur que la référence)."
+            if baseline_lang
+            else "Les ratios prennent le meilleur langage de chaque colonne comme référence (`1.00×`)."
+        )
         md_lines.append(
             f"Résultats mesurés sur **{len(selected)} langages** "
-            f"(médiane sur **{args.runs}** exécutions, sorties exactes vérifiées). "
-            "Chaque tableau est trié **du plus rapide au plus lent**. "
-            "Le **RSS** (*Resident Set Size*) indique le pic réel de mémoire vive (RAM) utilisé en Ko.\n"
+            f"(**{args.runs}** exécutions par test : temps **médian** en ms, pic mémoire **RSS moyen** en Ko, sorties exactes vérifiées). "
+            f"Les meilleures valeurs de chaque colonne (temps et RAM) sont mises en **gras**. {ref_note}\n"
         )
         for bkey, title, explanation, expected in benches:
             md_lines.append(f"## {bkey} — {title}\n")
             md_lines.append(f"{explanation} *(Sortie vérifiée : `{expected}`)*\n")
-            md_lines.append("| Rang | Langage | Temps (ms) | Relatif | Pic RAM (RSS) |")
-            md_lines.append("| ---: | :--- | ---: | ---: | ---: |")
-            ranked = sorted(
-                [(l, r) for l, r in results[bkey].items() if r is not None],
-                key=lambda item: item[1][0],
-            )
-            best_ms = ranked[0][1][0] if ranked else 1.0
-            for idx, (l, (ms, rss)) in enumerate(ranked, 1):
-                ratio = ms / best_ms if best_ms > 0 else 1.0
-                label = f"**{langs[l]['label']}**" if l == "crux" else langs[l]["label"]
-                md_lines.append(f"| {idx} | {label} | {ms:.2f} ms | {ratio:.2f}× | {rss} Ko |")
+            md_lines.append("| Langage | Temps (ms) | Ratio temps | RSS moyen | Ratio RSS |")
+            md_lines.append("| :--- | ---: | ---: | ---: | ---: |")
+            valid = [(l, r) for l, r in results[bkey].items() if r is not None]
+            best_ms = min((r[0] for _, r in valid), default=1.0)
+            best_rss = min((r[1] for _, r in valid), default=1)
+            base_entry = results[bkey].get(baseline_lang) if baseline_lang else None
+            ref_ms = base_entry[0] if base_entry is not None else best_ms
+            ref_rss = base_entry[1] if base_entry is not None else best_rss
+            for l in selected:
+                r = results[bkey].get(l)
+                if r is None:
+                    continue
+                ms, rss = r
+                t_ratio = ms / ref_ms if ref_ms > 0 else 1.0
+                r_ratio = rss / ref_rss if ref_rss > 0 else 1.0
+                label = langs[l]["label"]
+                ms_s = f"**{ms:.2f} ms**" if ms == best_ms else f"{ms:.2f} ms"
+                t_ratio_s = f"**{t_ratio:.2f}×**" if ms == best_ms else f"{t_ratio:.2f}×"
+                rss_s = f"**{rss} Ko**" if rss == best_rss else f"{rss} Ko"
+                r_ratio_s = f"**{r_ratio:.2f}×**" if rss == best_rss else f"{r_ratio:.2f}×"
+                md_lines.append(f"| {label} | {ms_s} | {t_ratio_s} | {rss_s} | {r_ratio_s} |")
             md_lines.append("")
 
         md_text = "\n".join(md_lines)
