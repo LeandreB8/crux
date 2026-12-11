@@ -611,6 +611,13 @@ static const char *c_op_str(TokenKind op) {
 // Émet le runtime C11 minimal de Crux : CrxArena (mem { ... }) et CrxString (UTF-8).
 static void emit_runtime_helpers(FILE *out) {
     fputs("// Runtime C11 Crux : Arènes mémoire (CrxArena) & Chaînes UTF-8 (CrxString)\n", out);
+    fputs("#if defined(__GNUC__) || defined(__clang__)\n", out);
+    fputs("#define CRX_LIKELY(x)   __builtin_expect(!!(x), 1)\n", out);
+    fputs("#define CRX_UNLIKELY(x) __builtin_expect(!!(x), 0)\n", out);
+    fputs("#else\n", out);
+    fputs("#define CRX_LIKELY(x)   (x)\n", out);
+    fputs("#define CRX_UNLIKELY(x) (x)\n", out);
+    fputs("#endif\n\n", out);
     fputs("typedef struct CrxArenaChunk {\n", out);
     fputs("    struct CrxArenaChunk *next;\n", out);
     fputs("    size_t capacity;\n", out);
@@ -629,10 +636,10 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    size_t aligned = (size + 7u) & ~(size_t)7u;\n", out);
     fputs("    if (aligned == 0) aligned = 8;\n", out);
     fputs("    CrxArenaChunk *chunk = arena->head;\n", out);
-    fputs("    if (chunk == NULL || chunk->used + aligned > chunk->capacity) {\n", out);
+    fputs("    if (CRX_UNLIKELY(chunk == NULL || chunk->used + aligned > chunk->capacity)) {\n", out);
     fputs("        size_t cap = (aligned > 65536u) ? aligned : 65536u;\n", out);
     fputs("        chunk = (CrxArenaChunk *)malloc(sizeof(CrxArenaChunk) + cap);\n", out);
-    fputs("        if (chunk == NULL) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("        if (CRX_UNLIKELY(chunk == NULL)) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
     fputs("        chunk->next = arena->head;\n", out);
     fputs("        chunk->capacity = cap;\n", out);
     fputs("        chunk->used = 0;\n", out);
@@ -2397,7 +2404,7 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             suf, suf, suf);
     fprintf(out,
             "static inline void crx_list_%s_push(CrxList_%s *l, %s v) {\n"
-            "    if (l->len == l->cap) {\n"
+            "    if (CRX_UNLIKELY(l->len == l->cap)) {\n"
             "        uint64_t ncap = (l->cap == 0) ? 8 : l->cap * 2;\n"
             "        %s *nd = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
             "        if (l->len > 0) memcpy(nd, l->data, (size_t)l->len * sizeof(%s));\n"
@@ -2422,7 +2429,9 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
     fprintf(out, "static inline bool crx_list_%s_is_empty(const CrxList_%s *l) { return l->len == 0; }\n", suf, suf);
     fprintf(out,
             "static inline %s *crx_list_%s_at(CrxList_%s *l, uint64_t idx) {\n"
-            "    if (idx >= l->len) { fprintf(stderr, \"crux: index %%\" PRIu64 \" hors bornes (len=%%\" PRIu64 \")\\n\", idx, l->len); exit(1); }\n"
+            "#ifndef NDEBUG\n"
+            "    if (CRX_UNLIKELY(idx >= l->len)) { fprintf(stderr, \"crux: index %%\" PRIu64 \" hors bornes (len=%%\" PRIu64 \")\\n\", idx, l->len); exit(1); }\n"
+            "#endif\n"
             "    return &l->data[idx];\n"
             "}\n",
             c_type, suf, suf);
@@ -2737,7 +2746,7 @@ static void emit_one_dict(FILE *out, const HashColSpec *sp) {
             id, id, id);
     fprintf(out,
             "static inline void crx_dict_%s_set(CrxDict_%s *d, %s k, %s v) {\n"
-            "    if (d->cap == 0 || (d->len + 1) * 10 >= d->cap * 7) {\n"
+            "    if (CRX_UNLIKELY(d->cap == 0 || (d->len + 1) * 10 >= d->cap * 7)) {\n"
             "        uint64_t ncap = (d->cap == 0) ? 16 : d->cap * 2;\n"
             "        uint8_t *ns = (uint8_t *)crx_arena_alloc(_crx_active_arena, (size_t)ncap);\n"
             "        memset(ns, 0, (size_t)ncap);\n"

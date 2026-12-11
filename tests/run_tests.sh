@@ -1589,4 +1589,37 @@ if [[ "$run_os" != "bonjour|absent|true|0,1" ]]; then
 fi
 echo "PASS: std/os (env, cwd, exec, exit)"
 
+# 70. Phase 7.1 : Mode `--release` (`crux run --release`, `crux build --release`)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    mem {
+        var List<i32> xs = List<i32>()
+        for (i32 i in 0..1000) {
+            xs.push(i)
+        }
+        var i64 sum = 0
+        for (i32 i in 0..1000) {
+            sum += i64(xs[u64(i)])
+        }
+        print("{sum}\n")
+    }
+    return 0
+}
+EOF
+run_rel1=$(./crux run --release "$tmp_file")
+run_rel2=$(./crux run "$tmp_file" --release)
+if [[ "$run_rel1" != "499500" || "$run_rel2" != "499500" ]]; then
+    echo "FAIL: mode --release attendu '499500', obtenu '$run_rel1' / '$run_rel2'"
+    exit 1
+fi
+rel_bin="${tmp_file%.crx}"
+./crux build --release "$tmp_file" >/dev/null
+rel_out=$("$rel_bin")
+rm -f "$rel_bin"
+if [[ "$rel_out" != "499500" ]]; then
+    echo "FAIL: crux build --release attendu '499500', obtenu '$rel_out'"
+    exit 1
+fi
+echo "PASS: mode --release (crux run --release et crux build --release)"
+
 echo "=== Tous les tests sont passés ==="

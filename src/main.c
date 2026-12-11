@@ -21,8 +21,8 @@
 static void print_usage(void) {
     printf("Crux %s - Compilateur du langage Crux (.crx)\n\n", CRUX_VERSION);
     printf("Usage:\n");
-    printf("  crux run <fichier.crx>     Compile et exécute un programme Crux\n");
-    printf("  crux build <fichier.crx>   Compile un programme Crux en binaire natif\n");
+    printf("  crux run [--release] <fichier.crx>     Compile et exécute un programme Crux\n");
+    printf("  crux build [--release] <fichier.crx>   Compile un programme Crux en binaire natif\n");
     printf("  crux check <fichier.crx>   Vérifie la syntaxe et les types sans compiler\n");
     printf("  crux emit-c <fichier.crx>  Affiche le code C11 généré (debug)\n");
     printf("  crux lex <fichier.crx>     Affiche les tokens du fichier (debug)\n");
@@ -394,8 +394,9 @@ static void make_output_binary_path(const char *crx_path, char *out_buf, size_t 
 
 // Pipeline complet : Lexer -> Parser (+ imports) -> Sema -> Codegen C -> gcc.
 // Si `run_after` vaut true, exécute le binaire puis supprime le binaire temporaire.
+// Si `release` vaut true, active `-O3 -march=native -flto -DNDEBUG`.
 // `extra_argv` permet de passer des options linker C (ex: -lm, -lsqlite3, lib.o).
-static int run_build_or_run_command(const char *path, bool run_after,
+static int run_build_or_run_command(const char *path, bool run_after, bool release,
                                     int extra_argc, char **extra_argv) {
     Arena arena;
     arena_init(&arena, 0);
@@ -433,10 +434,16 @@ static int run_build_or_run_command(const char *path, bool run_after,
     fclose(c_file);
 
     // Appelle gcc silencieusement pour produire le binaire natif optimisé
+    const char *opt_flags = release
+        ? "-O3 -march=native -flto -DNDEBUG"
+        : "-O2";
     char cmd[2048];
-    int pos = snprintf(cmd, sizeof(cmd), "gcc -std=c11 -O2 -Wall -Wextra \"%s\" -o \"%s\"",
-                       c_path, bin_path);
+    int pos = snprintf(cmd, sizeof(cmd), "gcc -std=c11 %s -Wall -Wextra \"%s\" -o \"%s\"",
+                       opt_flags, c_path, bin_path);
     for (int i = 0; i < extra_argc && pos > 0 && (size_t)pos < sizeof(cmd) - 2; i++) {
+        if (strcmp(extra_argv[i], "--release") == 0) {
+            continue;
+        }
         pos += snprintf(cmd + pos, sizeof(cmd) - (size_t)pos, " \"%s\"", extra_argv[i]);
     }
     if (pos > 0 && (size_t)pos < sizeof(cmd) - 5) {
@@ -531,11 +538,29 @@ int main(int argc, char **argv) {
     if (strcmp(cmd, "fmt") == 0) {
         return run_fmt_command(path);
     }
-    if (strcmp(cmd, "build") == 0) {
-        return run_build_or_run_command(path, false, argc - 3, argv + 3);
-    }
-    if (strcmp(cmd, "run") == 0) {
-        return run_build_or_run_command(path, true, argc - 3, argv + 3);
+    if (strcmp(cmd, "build") == 0 || strcmp(cmd, "run") == 0) {
+        bool run_after = (strcmp(cmd, "run") == 0);
+        bool release = false;
+        const char *target_path = NULL;
+        int extra_start = 3;
+        if (strcmp(path, "--release") == 0) {
+            release = true;
+            if (argc < 4) {
+                fprintf(stderr, "Erreur: fichier .crx manquant après '--release'.\n");
+                return 1;
+            }
+            target_path = argv[3];
+            extra_start = 4;
+        } else {
+            target_path = path;
+            for (int i = 3; i < argc; i++) {
+                if (strcmp(argv[i], "--release") == 0) {
+                    release = true;
+                }
+            }
+        }
+        return run_build_or_run_command(target_path, run_after, release,
+                                        argc - extra_start, argv + extra_start);
     }
 
     fprintf(stderr, "Erreur: commande inconnue '%s'. Lancez 'crux --help'.\n", cmd);
