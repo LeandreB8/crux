@@ -4,6 +4,7 @@ op i32 main(List<String> args) {
     for (i32 it in 0..30000) {
         mem {
             var List<i32> tmp = List<i32>()
+            tmp.reserve(64)
             for (i32 j in 0..64) {
                 tmp.push(it + j)
             }

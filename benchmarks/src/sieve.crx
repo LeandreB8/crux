@@ -3,6 +3,7 @@ op i32 main(List<String> args) {
     mem {
         const i32 N = 1000000
         var List<u8> is_prime = List<u8>()
+        is_prime.reserve(N + 1)
         for (i32 i in 0..N + 1) {
             is_prime.push(1)
         }

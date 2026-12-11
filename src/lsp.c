@@ -427,6 +427,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
                 add_comp_item(&resp, &first, "remove", 6, 2, "Dict / Set -> bool");
                 add_comp_item(&resp, &first, "is_empty", 8, 2, "collection -> bool");
                 add_comp_item(&resp, &first, "clear", 5, 2, "collection -> void");
+                add_comp_item(&resp, &first, "reserve", 7, 2, "List.reserve(cap) -> void");
                 if (prog != NULL) {
                     for (size_t i = 0; i < prog->type_count; i++) {
                         for (size_t f = 0; f < prog->types[i]->field_count; f++) {

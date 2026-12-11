@@ -935,6 +935,18 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 }
                 return make_simple_type(s->arena, STYPE_BOOL);
             }
+            if (st->kind == STYPE_LIST && slice_eq_cstr(mname.start, mname.length, "reserve")) {
+                if (expr->as.call.arg_count != 1) {
+                    sema_error(s, expr->line, expr->col, "List.reserve() attend exactement 1 argument entier");
+                } else {
+                    SemaType *at = check_expr(s, expr->as.call.args[0]);
+                    if (!is_error_type(at) && !is_concrete_int(at) && at->kind != STYPE_INT_UNTYPED) {
+                        sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
+                                   "List.reserve() attend une capacité entière");
+                    }
+                }
+                return make_simple_type(s->arena, STYPE_VOID);
+            }
             char buf[256];
             snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur cette collection",
                      (int)mname.length, mname.start);

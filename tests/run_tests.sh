@@ -1702,4 +1702,31 @@ if [[ "$run_asan" != "5000|5000|5000|5000|5000|84" ]]; then
 fi
 echo "PASS: pool d'arènes + collections realloc + audit zéro fuite (ASan/UBSan)"
 
+# 73. Phase 7.4 : List.reserve() + parse_i32 rapide (positif, négatif, overflow rejeté)
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    mem {
+        var List<i32> xs = List<i32>()
+        xs.reserve(128)
+        for (i32 i in 0..100) {
+            xs.push(i)
+        }
+        var i32 a = "12345".parse_i32() catch err { return 1 }
+        var i32 b = "-42".parse_i32() catch err { return 1 }
+        var bool ovf = false
+        var i32 c = "999999999999".parse_i32() catch err {
+            ovf = true
+        }
+        print("{xs.len}|{xs[99]}|{a},{b},{ovf},{c}\n")
+    }
+    return 0
+}
+EOF
+run_res=$(./crux run "$tmp_file")
+if [[ "$run_res" != "100|99|12345,-42,true,0" ]]; then
+    echo "FAIL: List.reserve/parse_i32 attendu '100|99|12345,-42,true,0', obtenu '$run_res'"
+    exit 1
+fi
+echo "PASS: List.reserve() et parse_i32 ASCII rapide (signes + overflow)"
+
 echo "=== Tous les tests sont passés ==="

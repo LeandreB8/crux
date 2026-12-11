@@ -987,16 +987,29 @@ static void emit_string_and_os_helpers(FILE *out) {
     fputs("}\n\n", out);
 
     fputs("static inline CrxRes_i32 crx_str_parse_i32(CrxString s) {\n", out);
-    fputs("    if (s.len == 0 || s.len >= 64) {\n", out);
+    fputs("    if (CRX_UNLIKELY(s.len == 0)) {\n", out);
     fputs("        return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
     fputs("    }\n", out);
-    fputs("    char tmp[64];\n", out);
-    fputs("    memcpy(tmp, s.data, (size_t)s.len);\n", out);
-    fputs("    tmp[s.len] = '\\0';\n", out);
-    fputs("    errno = 0;\n", out);
-    fputs("    char *endp = NULL;\n", out);
-    fputs("    long v = strtol(tmp, &endp, 10);\n", out);
-    fputs("    if (errno == ERANGE || endp != tmp + s.len || v < INT32_MIN || v > INT32_MAX) {\n", out);
+    fputs("    uint64_t i = 0;\n", out);
+    fputs("    bool neg = false;\n", out);
+    fputs("    if (s.data[0] == '-') { neg = true; i = 1; }\n", out);
+    fputs("    else if (s.data[0] == '+') { i = 1; }\n", out);
+    fputs("    if (CRX_UNLIKELY(i >= s.len)) {\n", out);
+    fputs("        return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
+    fputs("    }\n", out);
+    fputs("    int64_t acc = 0;\n", out);
+    fputs("    for (; i < s.len; i++) {\n", out);
+    fputs("        unsigned char d = (unsigned char)(s.data[i] - '0');\n", out);
+    fputs("        if (CRX_UNLIKELY(d > 9u)) {\n", out);
+    fputs("            return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
+    fputs("        }\n", out);
+    fputs("        acc = acc * 10 + (int64_t)d;\n", out);
+    fputs("        if (CRX_UNLIKELY(acc > INT64_C(2147483648))) {\n", out);
+    fputs("            return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
+    fputs("        }\n", out);
+    fputs("    }\n", out);
+    fputs("    int64_t v = neg ? -acc : acc;\n", out);
+    fputs("    if (CRX_UNLIKELY(v < INT32_MIN || v > INT32_MAX)) {\n", out);
     fputs("        return (CrxRes_i32){ .ok = false, .err = crx_str_lit(\"entier i32 invalide\", 19) };\n", out);
     fputs("    }\n", out);
     fputs("    return (CrxRes_i32){ .ok = true, .value = (int32_t)v, .err = { \"\", 0 } };\n", out);
@@ -1780,9 +1793,16 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                         emit_expr(cg, obj);
                         fputs(")", cg->out);
                     }
+                    bool is_reserve = slice_eq_cstr(mname.start, mname.length, "reserve");
                     for (size_t i = 0; i < expr->as.call.arg_count; i++) {
                         fputs(", ", cg->out);
-                        emit_expr_for_sema_type(cg, expr->as.call.args[i], st->inner);
+                        if (is_reserve) {
+                            fputs("(uint64_t)(", cg->out);
+                            emit_expr(cg, expr->as.call.args[i]);
+                            fputs(")", cg->out);
+                        } else {
+                            emit_expr_for_sema_type(cg, expr->as.call.args[i], st->inner);
+                        }
                     }
                     fputs(")", cg->out);
                     break;
@@ -1821,9 +1841,16 @@ static void emit_expr(Codegen *cg, const Expr *expr) {
                         emit_expr(cg, obj);
                         fputs(")", cg->out);
                     }
+                    bool is_reserve = slice_eq_cstr(mname.start, mname.length, "reserve");
                     for (size_t i = 0; i < expr->as.call.arg_count; i++) {
                         fputs(", ", cg->out);
-                        emit_expr_for_sema_type(cg, expr->as.call.args[i], st->inner);
+                        if (is_reserve) {
+                            fputs("(uint64_t)(", cg->out);
+                            emit_expr(cg, expr->as.call.args[i]);
+                            fputs(")", cg->out);
+                        } else {
+                            emit_expr_for_sema_type(cg, expr->as.call.args[i], st->inner);
+                        }
                     }
                     fputs(")", cg->out);
                     break;
@@ -2777,6 +2804,14 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             "}\n",
             suf, suf, suf, suf, suf);
     fprintf(out, "static inline void crx_list_%s_clear(CrxList_%s *l) { l->len = 0; }\n", suf, suf);
+    fprintf(out,
+            "static inline void crx_list_%s_reserve(CrxList_%s *l, uint64_t ncap) {\n"
+            "    if (ncap > l->cap) {\n"
+            "        l->data = (%s *)crx_arena_realloc(_crx_active_arena, l->data, (size_t)ncap * sizeof(%s));\n"
+            "        l->cap = ncap;\n"
+            "    }\n"
+            "}\n",
+            suf, suf, c_type, c_type);
     fprintf(out, "static inline bool crx_list_%s_is_empty(const CrxList_%s *l) { return l->len == 0; }\n", suf, suf);
     fprintf(out,
             "static inline %s *crx_list_%s_at(CrxList_%s *l, uint64_t idx) {\n"
