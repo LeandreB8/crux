@@ -61,7 +61,7 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Suite de benchmarks complète **Crux vs C / C++ / Rust / ZC / Go / Java / JS / Python / Lua / Ruby** (vitesse CPU + pic mémoire RSS) sur calculs, strings, structures de données, POO et arènes
 
 ## Phase 8 — v0.8 : Diagnostics modernes, Anglais, Génériques, Lambdas & `std/` étendue
-- [ ] Moteur de diagnostics moderne (`src/diag.c`) : extrait source + `^~~~`, couleurs ANSI, aides `help:`, suggestions Levenshtein (*did you mean*), récupération *panic mode* dans le parser, plafond d'erreurs, warnings (variables inutilisées) + messages & CLI en anglais
+- [x] Moteur de diagnostics moderne (`src/diag.c`) : extrait source + `^~~~`, couleurs ANSI, aides `help:`, suggestions Levenshtein (*did you mean*), récupération *panic mode* dans le parser, plafond d'erreurs, warnings (variables inutilisées) + messages & CLI en anglais
 - [ ] Passage des commentaires C (`src/`, `runtime/`) et de la documentation en anglais
 - [ ] Génériques utilisateur (`type Box<T>`, `op T max<T>(T a, T b)`) par monomorphisation
 - [ ] Lambdas & types fonction (fonctions anonymes)

@@ -408,7 +408,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
                         for (size_t m = 0; m < prog->types[i]->method_count; m++) {
                             if (prog->types[i]->methods[m].is_static) {
                                 Token mn = prog->types[i]->methods[m].op.name;
-                                add_comp_item(&resp, &first, mn.start, mn.length, 2, "méthode static");
+                                add_comp_item(&resp, &first, mn.start, mn.length, 2, "static method");
                             }
                         }
                         add_comp_item(&resp, &first, "type_name", 9, 2, "introspection -> String");
@@ -423,7 +423,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
             if (!matched_symbol) {
                 // Propriétés et méthodes communes (String, collections, types du fichier)
                 add_comp_item(&resp, &first, "len", 3, 10, "u64 (String / collection)");
-                add_comp_item(&resp, &first, "cstr", 4, 10, "*u8 (String C zéro copie)");
+                add_comp_item(&resp, &first, "cstr", 4, 10, "*u8 (zero-copy C string)");
                 add_comp_item(&resp, &first, "contains", 8, 2, "String.contains(sub) -> bool");
                 add_comp_item(&resp, &first, "starts_with", 11, 2, "String.starts_with(prefix) -> bool");
                 add_comp_item(&resp, &first, "ends_with", 9, 2, "String.ends_with(suffix) -> bool");
@@ -453,7 +453,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
                         for (size_t m = 0; m < prog->types[i]->method_count; m++) {
                             if (!prog->types[i]->methods[m].is_static) {
                                 Token mn = prog->types[i]->methods[m].op.name;
-                                add_comp_item(&resp, &first, mn.start, mn.length, 2, "méthode");
+                                add_comp_item(&resp, &first, mn.start, mn.length, 2, "method");
                             }
                         }
                     }
@@ -477,7 +477,7 @@ static void lsp_handle_completion(long id, const char *source, long line, long c
             "self", "none", "true", "false"
         };
         for (size_t i = 0; i < sizeof(KWS) / sizeof(KWS[0]); i++) {
-            add_comp_item(&resp, &first, KWS[i], strlen(KWS[i]), 14, "mot-clé");
+            add_comp_item(&resp, &first, KWS[i], strlen(KWS[i]), 14, "keyword");
         }
         add_comp_item(&resp, &first, "print", 5, 3, "print(String) -> void");
         add_comp_item(&resp, &first, "input", 5, 3, "input() -> !String");
@@ -674,57 +674,57 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
 
     // 1. Documentation des mots-clés, types primitifs, collections et built-ins
     static const struct { const char *kw; const char *code; const char *desc; } DOCS[] = {
-        { "?",          "modificateur ?T / ?*T",    "Type optionnel (Null-Safety) : contient une valeur de type `T` ou `none`. Déballage sûr avec `else`." },
-        { "!",          "modificateur !T / op !",   "Type de retour faillible `!T` (géré avec `catch err { ... }`), ou négation booléenne `!cond`." },
-        { "*",          "modificateur *T / op *",   "Pointeur garanti non-nul `*T` (adresse avec `&x`, déréférencement `*ptr`), ou multiplication." },
-        { "i8",         "type primitif i8",         "Entier signé 8 bits (-128 .. 127)." },
-        { "i16",        "type primitif i16",        "Entier signé 16 bits (-32 768 .. 32 767)." },
-        { "i32",        "type primitif i32",        "Entier signé 32 bits." },
-        { "i64",        "type primitif i64",        "Entier signé 64 bits." },
-        { "u8",         "type primitif u8",         "Entier non signé 8 bits (0 .. 255)." },
-        { "u16",        "type primitif u16",        "Entier non signé 16 bits (0 .. 65 535)." },
-        { "u32",        "type primitif u32",        "Entier non signé 32 bits." },
-        { "u64",        "type primitif u64",        "Entier non signé 64 bits (utilisé par .len)." },
-        { "f32",        "type primitif f32",        "Nombre flottant IEEE 754 simple précision (32 bits)." },
-        { "f64",        "type primitif f64",        "Nombre flottant IEEE 754 double précision (64 bits)." },
-        { "bool",       "type primitif bool",       "Booléen : `true` ou `false`." },
-        { "char",       "type primitif char",       "Caractère ASCII / octet." },
-        { "void",       "type primitif void",       "Absence de valeur de retour pour une fonction `op`." },
-        { "String",     "type natif String",        "Chaîne UTF-8 sécurisée (`{ data, len }`). Propriétés : `.len`, `.cstr`. Méthodes : `.is_empty()`, `.contains()`, `.starts_with()`, `.ends_with()`, `.trim()`, `.split()`, `.parse_i32()`, `.parse_f64()`." },
-        { "List",       "collection List<T>",       "Tableau dynamique typé alloué dans l'arène active. Méthodes : `.push`, `.pop`, `.peek`, `.clear`, `.is_empty`, `.len`, `[i]`." },
-        { "Dict",       "collection Dict<K, V>",    "Table de hachage générique clé → valeur. Méthodes : `.set`, `.get` (?V), `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
-        { "Set",        "collection Set<T>",        "Ensemble générique de valeurs uniques en O(1). Méthodes : `.add`, `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
-        { "Stack",      "collection Stack<T>",      "Pile LIFO typée. Méthodes : `.push`, `.pop` (?T), `.peek` (?T), `.clear`, `.is_empty`, `.len`." },
-        { "Queue",      "collection Queue<T>",      "File FIFO (buffer circulaire O(1)). Méthodes : `.push`, `.pop` (?T), `.peek` (?T), `.clear`, `.is_empty`, `.len`." },
-        { "Equatable",  "mixin standard Equatable", "Active `==` et `!=` sur un `type`. Exige `+op bool eq(Self other)`." },
-        { "Comparable", "mixin standard Comparable","Active `<`, `<=`, `>`, `>=`, `==`, `!=` sur un `type`. Exige `+op i32 cmp(Self other)`." },
-        { "var",        "mot-clé var",              "Déclare une variable mutable (`var Type nom = valeur`)." },
-        { "const",      "mot-clé const",            "Déclare une constante immuable (`const Type nom = valeur`)." },
-        { "op",         "mot-clé op",               "Déclare une fonction ou une méthode (`op Retour nom(Params) { ... }`)." },
-        { "type",       "mot-clé type",             "Déclare une classe/struct (`type Nom [: Parent] { ... }`). Membres privés par défaut, `+` pour public." },
-        { "mixin",      "mot-clé mixin",            "Déclare un bloc d'attributs/méthodes réutilisables, inclus via `use Nom`." },
-        { "use",        "mot-clé use",              "Injecte un `mixin` dans un `type` à la compilation (zéro surcoût)." },
-        { "enum",       "mot-clé enum",             "Déclare une énumération fortement typée (`enum Nom { A, B }`)." },
-        { "extend",     "mot-clé extend",           "Ajoute des méthodes à un `type` ou un type primitif (`extend i32 { ... }`)." },
-        { "static",     "mot-clé static",           "Déclare un attribut ou une méthode de classe accessible via `NomType.membre`." },
-        { "mem",        "mot-clé mem",              "Ouvre une arène mémoire locale : tout ce qui y est alloué est libéré en O(1) à la sortie du bloc." },
-        { "import",     "mot-clé import",           "Importe un module Crux (`import \"fichier.crx\"`, `import nom` ou `import std/math`) sans doublon." },
-        { "extern",     "mot-clé extern \"C\"",     "Déclare des prototypes de fonctions C externes (FFI)." },
-        { "self",       "mot-clé self",             "Référence à l'instance courante (`*Type` dans une méthode, valeur dans `extend`)." },
-        { "none",       "valeur none",              "Absence de valeur pour un type optionnel `?T` ou `?*T`." },
-        { "catch",      "mot-clé catch",            "Gère explicitement une erreur retournée par une fonction faillible `!T`." },
-        { "switch",     "mot-clé switch",           "Branchement sans fallthrough avec vérification d'exhaustivité sur les `enum`." },
-        { "for",        "mot-clé for",              "Boucle unique de Crux : `for (i32 i in 0..n)`, `for (T x in list)`, `for (cond)`, `for ()`." },
-        { "print",      "op void print(String s)",  "Affiche une chaîne ou un `type` avec `to_s()` sans saut de ligne automatique." },
-        { "input",      "op !String input()",       "Lit une ligne depuis l'entrée standard (`stdin`) dans l'arène active." },
-        { "error",      "op Error error(String msg)","Crée une erreur typée à retourner depuis une fonction `!T`." },
-        { "fs",         "module natif fs",          "Système de fichiers : `fs.read(path) -> !String`, `fs.write(path, text) -> !void`, `fs.exists(path) -> bool`." },
-        { "len",        "propriété .len -> u64",    "Longueur en O(1) d'une `String` (octets) ou d'une collection (`List`, `Dict`, `Set`, `Stack`, `Queue`)." },
-        { "cstr",       "propriété .cstr -> *u8",   "Pointeur C terminé par `\\0` d'une `String` en zéro copie (pour FFI `extern \"C\"`)." },
-        { "type_name",  "introspection .type_name() -> String", "Renvoie le nom du `type` au moment de la compilation (coût zéro)." },
-        { "field_count","introspection .field_count() -> u64",  "Renvoie le nombre d'attributs d'instance du `type` (hérités inclus)." },
-        { "fields",     "introspection .fields() -> String",    "Renvoie la liste des noms d'attributs d'instance du `type`." },
-        { "methods",    "introspection .methods() -> String",   "Renvoie la liste des noms de méthodes du `type`." }
+        { "?",          "modifier ?T / ?*T",        "Optional type (Null-Safety): holds a value of type `T` or `none`. Unwrap safely with `else`." },
+        { "!",          "modifier !T / op !",       "Fallible return type `!T` (handled with `catch err { ... }`), or boolean negation `!cond`." },
+        { "*",          "modifier *T / op *",       "Non-null pointer `*T` (address with `&x`, dereference `*ptr`), or multiplication." },
+        { "i8",         "primitive type i8",        "Signed 8-bit integer (-128 .. 127)." },
+        { "i16",        "primitive type i16",       "Signed 16-bit integer (-32,768 .. 32,767)." },
+        { "i32",        "primitive type i32",       "Signed 32-bit integer." },
+        { "i64",        "primitive type i64",       "Signed 64-bit integer." },
+        { "u8",         "primitive type u8",        "Unsigned 8-bit integer (0 .. 255)." },
+        { "u16",        "primitive type u16",       "Unsigned 16-bit integer (0 .. 65,535)." },
+        { "u32",        "primitive type u32",       "Unsigned 32-bit integer." },
+        { "u64",        "primitive type u64",       "Unsigned 64-bit integer (used by .len)." },
+        { "f32",        "primitive type f32",       "IEEE 754 single-precision floating point (32-bit)." },
+        { "f64",        "primitive type f64",       "IEEE 754 double-precision floating point (64-bit)." },
+        { "bool",       "primitive type bool",      "Boolean: `true` or `false`." },
+        { "char",       "primitive type char",      "ASCII character / byte." },
+        { "void",       "primitive type void",      "Absence of return value for an `op` function." },
+        { "String",     "builtin type String",      "Safe UTF-8 string (`{ data, len }`). Properties: `.len`, `.cstr`. Methods: `.is_empty()`, `.contains()`, `.starts_with()`, `.ends_with()`, `.trim()`, `.split()`, `.parse_i32()`, `.parse_f64()`." },
+        { "List",       "collection List<T>",       "Typed dynamic array allocated in the active arena. Methods: `.push`, `.pop`, `.peek`, `.reserve`, `.clear`, `.is_empty`, `.len`, `[i]`." },
+        { "Dict",       "collection Dict<K, V>",    "Generic key -> value hash table. Methods: `.set`, `.get` (?V), `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
+        { "Set",        "collection Set<T>",        "Generic set of unique values in O(1). Methods: `.add`, `.has`, `.remove`, `.clear`, `.is_empty`, `.len`." },
+        { "Stack",      "collection Stack<T>",      "Typed LIFO stack. Methods: `.push`, `.pop` (?T), `.peek` (?T), `.clear`, `.is_empty`, `.len`." },
+        { "Queue",      "collection Queue<T>",      "FIFO queue (O(1) ring buffer). Methods: `.push`, `.pop` (?T), `.peek` (?T), `.clear`, `.is_empty`, `.len`." },
+        { "Equatable",  "standard mixin Equatable", "Enables `==` and `!=` on a `type`. Requires `+op bool eq(Self other)`." },
+        { "Comparable", "standard mixin Comparable","Enables `<`, `<=`, `>`, `>=`, `==`, `!=` on a `type`. Requires `+op i32 cmp(Self other)`." },
+        { "var",        "keyword var",              "Declares a mutable variable (`var Type name = value`)." },
+        { "const",      "keyword const",            "Declares an immutable constant (`const Type name = value`)." },
+        { "op",         "keyword op",               "Declares a function or method (`op Return name(Params) { ... }`)." },
+        { "type",       "keyword type",             "Declares a class/struct (`type Name [: Parent] { ... }`). Private by default, `+` for public." },
+        { "mixin",      "keyword mixin",            "Declares a reusable block of fields/methods, included via `use Name`." },
+        { "use",        "keyword use",              "Injects a `mixin` into a `type` at compile time (zero overhead)." },
+        { "enum",       "keyword enum",             "Declares a strongly-typed enumeration (`enum Name { A, B }`)." },
+        { "extend",     "keyword extend",           "Adds methods to an existing `type` or primitive (`extend i32 { ... }`)." },
+        { "static",     "keyword static",           "Declares a class field or method accessed via `TypeName.member`." },
+        { "mem",        "keyword mem",              "Opens a local memory arena: everything allocated inside is freed in O(1) on exit." },
+        { "import",     "keyword import",           "Imports a Crux module (`import \"file.crx\"`, `import name`, or `import std/math`) with deduplication." },
+        { "extern",     "keyword extern \"C\"",     "Declares external C function prototypes (FFI)." },
+        { "self",       "keyword self",             "Reference to the current instance (`*Type` in methods, value in `extend`)." },
+        { "none",       "value none",               "Absence of value for an optional `?T` or nullable pointer `?*T`." },
+        { "catch",      "keyword catch",            "Explicitly handles an error returned by a fallible `!T` function." },
+        { "switch",     "keyword switch",           "Branching without fallthrough, with exhaustiveness checking on `enum`." },
+        { "for",        "keyword for",              "Crux's single loop construct: `for (i32 i in 0..n)`, `for (T x in list)`, `for (cond)`, `for ()`." },
+        { "print",      "op void print(String s)",  "Prints a string or a `type` with `to_s()` without an automatic newline." },
+        { "input",      "op !String input()",       "Reads a line from standard input (`stdin`) in the active arena." },
+        { "error",      "op Error error(String msg)","Creates a typed error to return from a `!T` function." },
+        { "fs",         "builtin module fs",        "Filesystem I/O: `fs.read(path) -> !String`, `fs.write(path, text) -> !void`, `fs.exists(path) -> bool`." },
+        { "len",        "property .len -> u64",     "O(1) length of a `String` (bytes) or collection (`List`, `Dict`, `Set`, `Stack`, `Queue`)." },
+        { "cstr",       "property .cstr -> *u8",    "Zero-copy NUL-terminated C pointer for a `String` (for `extern \"C\"` FFI)." },
+        { "type_name",  "introspection .type_name() -> String", "Returns the `type` name at compile time (zero cost)." },
+        { "field_count","introspection .field_count() -> u64",  "Returns the number of instance fields on the `type` (including inherited)." },
+        { "fields",     "introspection .fields() -> String",    "Returns the list of instance field names on the `type`." },
+        { "methods",    "introspection .methods() -> String",   "Returns the list of method names on the `type`." }
     };
 
     for (size_t i = 0; i < sizeof(DOCS) / sizeof(DOCS[0]); i++) {
@@ -764,7 +764,7 @@ static void lsp_handle_hover(long id, const char *source, long line, long col) {
                     sb_append_n(&sig, td->parent_name.start, td->parent_name.length);
                 }
                 char extra[96];
-                snprintf(extra, sizeof(extra), " // %zu attribut(s), %zu méthode(s)",
+                snprintf(extra, sizeof(extra), " // %zu field(s), %zu method(s)",
                          td->field_count, td->method_count);
                 sb_append(&sig, extra);
                 break;

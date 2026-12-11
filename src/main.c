@@ -38,7 +38,7 @@ static void print_usage(void) {
 static char *read_file(const char *path) {
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
-        fprintf(stderr, "Erreur: impossible d'ouvrir '%s'.\n", path);
+        fprintf(stderr, "error: cannot open '%s'\n", path);
         return NULL;
     }
 
@@ -55,7 +55,7 @@ static char *read_file(const char *path) {
 
     char *buffer = (char *)malloc((size_t)size + 1);
     if (buffer == NULL) {
-        fprintf(stderr, "Erreur: mémoire insuffisante pour lire '%s'.\n", path);
+        fprintf(stderr, "error: out of memory while reading '%s'\n", path);
         fclose(file);
         return NULL;
     }
@@ -81,8 +81,9 @@ static int run_lex_command(const char *path) {
         Token tok = lexer_next_token(&lexer);
 
         if (tok.kind == TOKEN_ERROR) {
-            fprintf(stderr, "%s:%d:%d: erreur lexicale: %.*s\n",
-                    path, tok.line, tok.col, (int)tok.length, tok.start);
+            char msg[256];
+            snprintf(msg, sizeof(msg), "%.*s", (int)tok.length, tok.start);
+            diag_report(DIAG_ERROR, path, tok.line, tok.col, 1, msg, NULL);
             errors++;
             continue;
         }
@@ -175,7 +176,7 @@ static bool resolve_std_module_path(const char *subpath, char *out, size_t out_c
 static void loader_load_file(ModuleLoader *ml, const char *path) {
     char *canon = realpath(path, NULL);
     if (canon == NULL) {
-        fprintf(stderr, "Erreur: module introuvable '%s'.\n", path);
+        fprintf(stderr, "error: module not found '%s'\n", path);
         ml->had_error = true;
         return;
     }
@@ -217,7 +218,7 @@ static void loader_load_file(ModuleLoader *ml, const char *path) {
         char full[1024];
         if (!imp.is_string && strncmp(rel, "std/", 4) == 0) {
             if (!resolve_std_module_path(rel + 4, full, sizeof(full))) {
-                fprintf(stderr, "Erreur: module standard introuvable 'std/%.*s'.\n",
+                fprintf(stderr, "error: standard module not found 'std/%.*s'\n",
                         (int)(imp.path.length > 4 ? imp.path.length - 4 : imp.path.length),
                         imp.path.length > 4 ? imp.path.start + 4 : imp.path.start);
                 ml->had_error = true;
@@ -355,7 +356,7 @@ static int run_check_command(const char *path) {
     }
 
     if (ok) {
-        printf("[crux] %s : OK (aucune erreur détectée)\n", path);
+        printf("[crux] %s: OK (no errors)\n", path);
     }
 
     arena_free(&arena);
@@ -425,7 +426,7 @@ static int run_build_or_run_command(const char *path, bool run_after, bool relea
 
     FILE *c_file = fopen(c_path, "wb");
     if (c_file == NULL) {
-        fprintf(stderr, "Erreur: impossible de créer le fichier C temporaire '%s'.\n", c_path);
+        fprintf(stderr, "error: cannot create temporary C file '%s'\n", c_path);
         arena_free(&arena);
         free_loaded_sources(sources, src_count);
         return 1;
@@ -457,12 +458,12 @@ static int run_build_or_run_command(const char *path, bool run_after, bool relea
     free_loaded_sources(sources, src_count);
 
     if (gcc_status != 0) {
-        fprintf(stderr, "Erreur: la compilation C par gcc a échoué.\n");
+        fprintf(stderr, "error: C compilation via gcc failed\n");
         return 1;
     }
 
     if (!run_after) {
-        printf("[crux] Compilé avec succès -> %s\n", bin_path);
+        printf("[crux] Built successfully -> %s\n", bin_path);
         return 0;
     }
 
@@ -484,14 +485,14 @@ static int run_fmt_command(const char *path) {
     free(source);
     FILE *f = fopen(path, "wb");
     if (f == NULL) {
-        fprintf(stderr, "Erreur: impossible d'écrire dans '%s'.\n", path);
+        fprintf(stderr, "error: cannot write to '%s'\n", path);
         free(formatted);
         return 1;
     }
     fwrite(formatted, 1, strlen(formatted), f);
     fclose(f);
     free(formatted);
-    printf("[crux] %s formaté\n", path);
+    printf("[crux] Formatted %s\n", path);
     return 0;
 }
 
@@ -516,12 +517,34 @@ int main(int argc, char **argv) {
         return lsp_run_server();
     }
 
-    if (argc < 3) {
-        fprintf(stderr, "Erreur: fichier .crx manquant pour la commande '%s'.\n", argv[1]);
+    const char *cmd = argv[1];
+    bool is_known_cmd =
+        strcmp(cmd, "lex") == 0 ||
+        strcmp(cmd, "parse") == 0 ||
+        strcmp(cmd, "check") == 0 ||
+        strcmp(cmd, "emit-c") == 0 ||
+        strcmp(cmd, "fmt") == 0 ||
+        strcmp(cmd, "build") == 0 ||
+        strcmp(cmd, "run") == 0;
+
+    if (!is_known_cmd) {
+        fprintf(stderr, "error: unknown command '%s'\n", cmd);
+        size_t clen = strlen(cmd);
+        if (clen >= 4 && strcmp(cmd + clen - 4, ".crx") == 0) {
+            fprintf(stderr, "  = help: did you mean 'crux run %s' or 'crux build %s'?\n", cmd, cmd);
+        } else {
+            fprintf(stderr, "  = help: run 'crux --help' to see available commands\n");
+        }
         return 1;
     }
 
-    const char *cmd = argv[1];
+    if (argc < 3) {
+        fprintf(stderr, "error: missing .crx file for command '%s'\n", cmd);
+        fprintf(stderr, "  = help: usage: crux %s <file.crx>\n", cmd);
+        return 1;
+    }
+
+    diag_reset();
     const char *path = argv[2];
 
     if (strcmp(cmd, "lex") == 0) {
@@ -547,7 +570,7 @@ int main(int argc, char **argv) {
         if (strcmp(path, "--release") == 0) {
             release = true;
             if (argc < 4) {
-                fprintf(stderr, "Erreur: fichier .crx manquant après '--release'.\n");
+                fprintf(stderr, "error: missing .crx file after '--release'\n");
                 return 1;
             }
             target_path = argv[3];
@@ -564,6 +587,5 @@ int main(int argc, char **argv) {
                                         argc - extra_start, argv + extra_start);
     }
 
-    fprintf(stderr, "Erreur: commande inconnue '%s'. Lancez 'crux --help'.\n", cmd);
     return 1;
 }

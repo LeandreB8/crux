@@ -1781,4 +1781,12 @@ if [[ "$err_lines" -lt 2 ]]; then
 fi
 echo "PASS: modern diagnostics (snippets, Levenshtein hints, cast help, warnings, parser recovery)"
 
+# 74. Phase 8.1 : CLI unknown command check (before missing file check)
+cli_err=$(./crux examples/overview.crx 2>&1 || true)
+echo "$cli_err" | grep -q "error: unknown command 'examples/overview.crx'"
+echo "$cli_err" | grep -q "did you mean 'crux run examples/overview.crx'"
+cli_missing=$(./crux run 2>&1 || true)
+echo "$cli_missing" | grep -q "error: missing .crx file for command 'run'"
+echo "PASS: CLI unknown command and missing file diagnostics"
+
 echo "=== Tous les tests sont passés ==="

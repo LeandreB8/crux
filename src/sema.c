@@ -656,7 +656,7 @@ static SemaType *check_introspection_call(Sema *s, const Expr *call_expr, Token 
     }
     if (call_expr->as.call.arg_count != 0) {
         char buf[256];
-        snprintf(buf, sizeof(buf), "la méthode d'introspection '%.*s()' ne prend aucun argument",
+        snprintf(buf, sizeof(buf), "introspection method '%.*s()' takes no arguments",
                  (int)mname.length, mname.start);
         sema_error(s, call_expr->line, call_expr->col, buf);
     }
@@ -676,7 +676,7 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
     if (type->kind == TYPE_POINTER) {
         SemaType *inner = resolve_type(s, type->as.modifier.inner);
         if (inner->kind == STYPE_VOID) {
-            sema_error(s, type->line, type->col, "un pointeur '*void' est interdit en Crux");
+            sema_error(s, type->line, type->col, "pointer to 'void' ('*void') is not allowed in Crux");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return make_wrapped_type(s->arena, STYPE_POINTER, inner);
@@ -685,7 +685,7 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
     if (type->kind == TYPE_OPTIONAL) {
         SemaType *inner = resolve_type(s, type->as.modifier.inner);
         if (inner->kind == STYPE_VOID) {
-            sema_error(s, type->line, type->col, "un optionnel '?void' est interdit en Crux");
+            sema_error(s, type->line, type->col, "optional 'void' ('?void') is not allowed in Crux");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return make_wrapped_type(s->arena, STYPE_OPTIONAL, inner);
@@ -727,7 +727,7 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
             return make_struct_type(s->arena, td->name.start, td->name.length);
         }
         char buf[256];
-        snprintf(buf, sizeof(buf), "type inconnu '%.*s'", (int)name.length, name.start);
+        snprintf(buf, sizeof(buf), "unknown type '%.*s'", (int)name.length, name.start);
         sema_error(s, type->line, type->col, buf);
         return make_simple_type(s->arena, STYPE_ERROR);
     }
@@ -740,7 +740,7 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
         if ((is_list || is_stack || is_queue) && type->as.generic.arg_count == 1) {
             SemaType *inner = resolve_type(s, type->as.generic.type_args[0]);
             if (inner->kind == STYPE_VOID) {
-                sema_error(s, type->line, type->col, "une collection ne peut pas contenir 'void'");
+                sema_error(s, type->line, type->col, "collection element type cannot be 'void'");
                 return make_simple_type(s->arena, STYPE_ERROR);
             }
             SemaTypeKind ck = is_list ? STYPE_LIST : (is_stack ? STYPE_STACK : STYPE_QUEUE);
@@ -751,11 +751,11 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
             SemaType *vtype = resolve_type(s, type->as.generic.type_args[1]);
             if (!is_error_type(ktype) && !is_hashable_type(ktype)) {
                 sema_error(s, type->line, type->col,
-                           "la clé d'un Dict<K, V> doit être un entier, char, bool, String ou enum");
+                           "Dict<K, V> key type must be an integer, char, bool, String, or enum");
                 return make_simple_type(s->arena, STYPE_ERROR);
             }
             if (vtype->kind == STYPE_VOID) {
-                sema_error(s, type->line, type->col, "la valeur d'un Dict<K, V> ne peut pas être 'void'");
+                sema_error(s, type->line, type->col, "Dict<K, V> value type cannot be 'void'");
                 return make_simple_type(s->arena, STYPE_ERROR);
             }
             return make_dict_type(s->arena, ktype, vtype);
@@ -764,19 +764,19 @@ static SemaType *resolve_type(Sema *s, const TypeExpr *type) {
             SemaType *ttype = resolve_type(s, type->as.generic.type_args[0]);
             if (!is_error_type(ttype) && !is_hashable_type(ttype)) {
                 sema_error(s, type->line, type->col,
-                           "l'élément d'un Set<T> doit être un entier, char, bool, String ou enum");
+                           "Set<T> element type must be an integer, char, bool, String, or enum");
                 return make_simple_type(s->arena, STYPE_ERROR);
             }
             return make_wrapped_type(s->arena, STYPE_SET, ttype);
         }
         char buf[256];
-        snprintf(buf, sizeof(buf), "type générique '%.*s' non supporté ou nombre d'arguments invalide",
+        snprintf(buf, sizeof(buf), "unsupported generic type '%.*s' or invalid number of type arguments",
                  (int)gname.length, gname.start);
         sema_error(s, type->line, type->col, buf);
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
-    sema_error(s, type->line, type->col, "modificateurs '?' et '!' prévus dans les prochaines briques de la Phase 2");
+    sema_error(s, type->line, type->col, "unsupported type modifier");
     return make_simple_type(s->arena, STYPE_ERROR);
 }
 
@@ -815,7 +815,7 @@ static void check_param_defaults(Sema *s, const Param *params, size_t count) {
             sema_type_format(pt, p_s, sizeof(p_s));
             sema_type_format(dt, d_s, sizeof(d_s));
             snprintf(buf, sizeof(buf),
-                     "valeur par défaut incompatible pour le paramètre '%.*s' : '%s' attendu, '%s' trouvé",
+                     "incompatible default value for parameter '%.*s': expected '%s', found '%s'",
                      (int)params[i].name.length, params[i].name.start, p_s, d_s);
             sema_error(s, params[i].default_value->line, params[i].default_value->col, buf);
         }
@@ -843,7 +843,7 @@ static void check_print_interpolation(Sema *s, Token str_tok) {
             }
             if (p >= end) {
                 sema_error(s, str_tok.line, str_tok.col,
-                           "accolade '{' non fermée dans l'interpolation de print");
+                           "unterminated '{' in print interpolation");
                 return;
             }
             size_t var_len = (size_t)(p - var_start);
@@ -853,7 +853,7 @@ static void check_print_interpolation(Sema *s, Token str_tok) {
             } else if (find_var(s, var_start, var_len) == NULL) {
                 char buf[256];
                 snprintf(buf, sizeof(buf),
-                         "variable '%.*s' non déclarée dans l'interpolation de print",
+                         "undefined variable '%.*s' in print interpolation",
                          (int)var_len, var_start);
                 sema_error(s, str_tok.line, str_tok.col, buf);
             }
@@ -880,12 +880,12 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 find_var(s, obj_tok.start, obj_tok.length) == NULL) {
                 if (slice_eq_cstr(mname.start, mname.length, "read")) {
                     if (expr->as.call.arg_count != 1) {
-                        sema_error(s, expr->line, expr->col, "fs.read() attend 1 argument (String path)");
+                        sema_error(s, expr->line, expr->col, "fs.read() expects 1 argument (String path)");
                     } else {
                         SemaType *pt = check_expr(s, expr->as.call.args[0]);
                         if (!is_error_type(pt) && pt->kind != STYPE_STRING) {
                             sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                       "fs.read() attend un chemin String");
+                                       "fs.read() expects a String path");
                         }
                     }
                     return make_wrapped_type(s->arena, STYPE_FALLIBLE,
@@ -893,17 +893,17 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 }
                 if (slice_eq_cstr(mname.start, mname.length, "write")) {
                     if (expr->as.call.arg_count != 2) {
-                        sema_error(s, expr->line, expr->col, "fs.write() attend 2 arguments (path, content)");
+                        sema_error(s, expr->line, expr->col, "fs.write() expects 2 arguments (path, content)");
                     } else {
                         SemaType *pt = check_expr(s, expr->as.call.args[0]);
                         SemaType *ct = check_expr(s, expr->as.call.args[1]);
                         if (!is_error_type(pt) && pt->kind != STYPE_STRING) {
                             sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                       "fs.write() attend un chemin String");
+                                       "fs.write() expects a String path");
                         }
                         if (!is_error_type(ct) && ct->kind != STYPE_STRING) {
                             sema_error(s, expr->as.call.args[1]->line, expr->as.call.args[1]->col,
-                                       "fs.write() attend un contenu String");
+                                       "fs.write() expects a String content");
                         }
                     }
                     return make_wrapped_type(s->arena, STYPE_FALLIBLE,
@@ -911,18 +911,18 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 }
                 if (slice_eq_cstr(mname.start, mname.length, "exists")) {
                     if (expr->as.call.arg_count != 1) {
-                        sema_error(s, expr->line, expr->col, "fs.exists() attend 1 argument (String path)");
+                        sema_error(s, expr->line, expr->col, "fs.exists() expects 1 argument (String path)");
                     } else {
                         SemaType *pt = check_expr(s, expr->as.call.args[0]);
                         if (!is_error_type(pt) && pt->kind != STYPE_STRING) {
                             sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                       "fs.exists() attend un chemin String");
+                                       "fs.exists() expects a String path");
                         }
                     }
                     return make_simple_type(s->arena, STYPE_BOOL);
                 }
                 char buf[256];
-                snprintf(buf, sizeof(buf), "fonction 'fs.%.*s' inconnue", (int)mname.length, mname.start);
+                snprintf(buf, sizeof(buf), "unknown function 'fs.%.*s'", (int)mname.length, mname.start);
                 sema_error(s, mname.line, mname.col, buf);
                 return make_simple_type(s->arena, STYPE_ERROR);
             }
@@ -944,7 +944,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                     MethodDecl *m = find_method_in_hierarchy(s, static_td, mname.start, mname.length, &owner);
                     if (m == NULL) {
                         char buf[256];
-                        snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur le type '%.*s'",
+                        snprintf(buf, sizeof(buf), "unknown method '%.*s' on type '%.*s'",
                                  (int)mname.length, mname.start,
                                  (int)static_td->name.length, static_td->name.start);
                         sema_error(s, mname.line, mname.col, buf);
@@ -953,7 +953,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                     if (!m->is_static) {
                         char buf[256];
                         snprintf(buf, sizeof(buf),
-                                 "la méthode '%.*s' de '%.*s' n'est pas static (appelez-la sur une instance)",
+                                 "method '%.*s' on '%.*s' is not static (call it on an instance)",
                                  (int)mname.length, mname.start,
                                  (int)static_td->name.length, static_td->name.start);
                         sema_error(s, mname.line, mname.col, buf);
@@ -961,7 +961,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                     }
                     if (!m->is_public && s->current_type != owner) {
                         char buf[256];
-                        snprintf(buf, sizeof(buf), "la méthode static '%.*s' de '%.*s' est privée",
+                        snprintf(buf, sizeof(buf), "static method '%.*s' on '%.*s' is private",
                                  (int)mname.length, mname.start,
                                  (int)owner->name.length, owner->name.start);
                         sema_error(s, mname.line, mname.col, buf);
@@ -971,13 +971,13 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                         char buf[256];
                         if (min_args == m->op.param_count) {
                             snprintf(buf, sizeof(buf),
-                                     "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                                     "method '%.*s.%.*s' expects %zu argument(s), got %zu",
                                      (int)static_td->name.length, static_td->name.start,
                                      (int)mname.length, mname.start,
                                      m->op.param_count, expr->as.call.arg_count);
                         } else {
                             snprintf(buf, sizeof(buf),
-                                     "méthode '%.*s.%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                                     "method '%.*s.%.*s' expects between %zu and %zu argument(s), got %zu",
                                      (int)static_td->name.length, static_td->name.start,
                                      (int)mname.length, mname.start,
                                      min_args, m->op.param_count, expr->as.call.arg_count);
@@ -993,7 +993,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                             sema_type_format(param_t, exp_s, sizeof(exp_s));
                             sema_type_format(arg_t, got_s, sizeof(got_s));
                             snprintf(buf, sizeof(buf),
-                                     "argument %zu de '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                                     "invalid argument %zu to '%.*s': expected '%s', got '%s'",
                                      i + 1, (int)mname.length, mname.start, exp_s, got_s);
                             sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
                         }
@@ -1013,7 +1013,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         if (st != NULL && (st->kind == STYPE_LIST || st->kind == STYPE_STACK || st->kind == STYPE_QUEUE)) {
             if (slice_eq_cstr(mname.start, mname.length, "push")) {
                 if (expr->as.call.arg_count != 1) {
-                    sema_error(s, expr->line, expr->col, "push() attend exactement 1 argument");
+                    sema_error(s, expr->line, expr->col, "push() expects exactly 1 argument");
                 } else {
                     SemaType *arg_t = check_expr(s, expr->as.call.args[0]);
                     if (!types_compatible(s, st->inner, arg_t)) {
@@ -1021,7 +1021,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                         sema_type_format(st->inner, exp_s, sizeof(exp_s));
                         sema_type_format(arg_t, got_s, sizeof(got_s));
                         snprintf(buf, sizeof(buf),
-                                 "push() attend '%s', mais '%s' fourni", exp_s, got_s);
+                                 "push() expects '%s', got '%s'", exp_s, got_s);
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col, buf);
                     }
                 }
@@ -1048,18 +1048,18 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             }
             if (st->kind == STYPE_LIST && slice_eq_cstr(mname.start, mname.length, "reserve")) {
                 if (expr->as.call.arg_count != 1) {
-                    sema_error(s, expr->line, expr->col, "List.reserve() attend exactement 1 argument entier");
+                    sema_error(s, expr->line, expr->col, "List.reserve() expects exactly 1 integer argument");
                 } else {
                     SemaType *at = check_expr(s, expr->as.call.args[0]);
                     if (!is_error_type(at) && !is_concrete_int(at) && at->kind != STYPE_INT_UNTYPED) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "List.reserve() attend une capacité entière");
+                                   "List.reserve() expects an integer capacity");
                     }
                 }
                 return make_simple_type(s->arena, STYPE_VOID);
             }
             char buf[256];
-            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur cette collection",
+            snprintf(buf, sizeof(buf), "unknown method '%.*s' on this collection",
                      (int)mname.length, mname.start);
             sema_error(s, mname.line, mname.col, buf);
             return make_simple_type(s->arena, STYPE_ERROR);
@@ -1069,29 +1069,29 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         if (st != NULL && st->kind == STYPE_DICT) {
             if (slice_eq_cstr(mname.start, mname.length, "set")) {
                 if (expr->as.call.arg_count != 2) {
-                    sema_error(s, expr->line, expr->col, "Dict.set() attend exactement 2 arguments (clé, valeur)");
+                    sema_error(s, expr->line, expr->col, "Dict.set() expects exactly 2 arguments (key, value)");
                 } else {
                     SemaType *kt = check_expr(s, expr->as.call.args[0]);
                     SemaType *vt = check_expr(s, expr->as.call.args[1]);
                     if (!types_compatible(s, st->inner, kt)) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "type de clé incompatible pour Dict.set()");
+                                   "incompatible key type for Dict.set()");
                     }
                     if (!types_compatible(s, st->value_type, vt)) {
                         sema_error(s, expr->as.call.args[1]->line, expr->as.call.args[1]->col,
-                                   "type de valeur incompatible pour Dict.set()");
+                                   "incompatible value type for Dict.set()");
                     }
                 }
                 return make_simple_type(s->arena, STYPE_VOID);
             }
             if (slice_eq_cstr(mname.start, mname.length, "get")) {
                 if (expr->as.call.arg_count != 1) {
-                    sema_error(s, expr->line, expr->col, "Dict.get() attend exactement 1 argument (clé)");
+                    sema_error(s, expr->line, expr->col, "Dict.get() expects exactly 1 argument (key)");
                 } else {
                     SemaType *kt = check_expr(s, expr->as.call.args[0]);
                     if (!types_compatible(s, st->inner, kt)) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "type de clé incompatible pour Dict.get()");
+                                   "incompatible key type for Dict.get()");
                     }
                 }
                 return make_wrapped_type(s->arena, STYPE_OPTIONAL, st->value_type);
@@ -1099,12 +1099,12 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             if (slice_eq_cstr(mname.start, mname.length, "has") ||
                 slice_eq_cstr(mname.start, mname.length, "remove")) {
                 if (expr->as.call.arg_count != 1) {
-                    sema_error(s, expr->line, expr->col, "Dict.has()/remove() attend exactement 1 argument (clé)");
+                    sema_error(s, expr->line, expr->col, "Dict.has()/remove() expects exactly 1 argument (key)");
                 } else {
                     SemaType *kt = check_expr(s, expr->as.call.args[0]);
                     if (!types_compatible(s, st->inner, kt)) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "type de clé incompatible pour Dict.has()/remove()");
+                                   "incompatible key type for Dict.has()/remove()");
                     }
                 }
                 return make_simple_type(s->arena, STYPE_BOOL);
@@ -1122,7 +1122,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 return make_simple_type(s->arena, STYPE_BOOL);
             }
             char buf[256];
-            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur Dict", (int)mname.length, mname.start);
+            snprintf(buf, sizeof(buf), "unknown method '%.*s' on Dict", (int)mname.length, mname.start);
             sema_error(s, mname.line, mname.col, buf);
             return make_simple_type(s->arena, STYPE_ERROR);
         }
@@ -1133,12 +1133,12 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 slice_eq_cstr(mname.start, mname.length, "has") ||
                 slice_eq_cstr(mname.start, mname.length, "remove")) {
                 if (expr->as.call.arg_count != 1) {
-                    sema_error(s, expr->line, expr->col, "Set.add()/has()/remove() attend exactement 1 argument");
+                    sema_error(s, expr->line, expr->col, "Set.add()/has()/remove() expects exactly 1 argument");
                 } else {
                     SemaType *vt = check_expr(s, expr->as.call.args[0]);
                     if (!types_compatible(s, st->inner, vt)) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "type d'élément incompatible pour Set");
+                                   "incompatible element type for Set");
                     }
                 }
                 return make_simple_type(s->arena, STYPE_BOOL);
@@ -1156,7 +1156,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 return make_simple_type(s->arena, STYPE_BOOL);
             }
             char buf[256];
-            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur Set", (int)mname.length, mname.start);
+            snprintf(buf, sizeof(buf), "unknown method '%.*s' on Set", (int)mname.length, mname.start);
             sema_error(s, mname.line, mname.col, buf);
             return make_simple_type(s->arena, STYPE_ERROR);
         }
@@ -1174,12 +1174,12 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 slice_eq_cstr(mname.start, mname.length, "ends_with")) {
                 if (expr->as.call.arg_count != 1) {
                     sema_error(s, expr->line, expr->col,
-                               "String.contains()/starts_with()/ends_with() attend exactement 1 argument String");
+                               "String.contains()/starts_with()/ends_with() expects exactly 1 String argument");
                 } else {
                     SemaType *at = check_expr(s, expr->as.call.args[0]);
                     if (!is_error_type(at) && at->kind != STYPE_STRING) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "argument de type String attendu");
+                                   "expected a String argument");
                     }
                 }
                 return make_simple_type(s->arena, STYPE_BOOL);
@@ -1192,12 +1192,12 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             }
             if (slice_eq_cstr(mname.start, mname.length, "split")) {
                 if (expr->as.call.arg_count != 1) {
-                    sema_error(s, expr->line, expr->col, "String.split() attend exactement 1 argument String");
+                    sema_error(s, expr->line, expr->col, "String.split() expects exactly 1 String argument");
                 } else {
                     SemaType *at = check_expr(s, expr->as.call.args[0]);
                     if (!is_error_type(at) && at->kind != STYPE_STRING) {
                         sema_error(s, expr->as.call.args[0]->line, expr->as.call.args[0]->col,
-                                   "séparateur de type String attendu pour String.split()");
+                                   "expected a String separator for String.split()");
                     }
                 }
                 return make_wrapped_type(s->arena, STYPE_LIST, make_simple_type(s->arena, STYPE_STRING));
@@ -1225,12 +1225,12 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                     char buf[256];
                     if (min_args == em->op.param_count) {
                         snprintf(buf, sizeof(buf),
-                                 "méthode d'extension '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                                 "extension method '%.*s' expects %zu argument(s), got %zu",
                                  (int)mname.length, mname.start,
                                  em->op.param_count, expr->as.call.arg_count);
                     } else {
                         snprintf(buf, sizeof(buf),
-                                 "méthode d'extension '%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                                 "extension method '%.*s' expects between %zu and %zu argument(s), got %zu",
                                  (int)mname.length, mname.start,
                                  min_args, em->op.param_count, expr->as.call.arg_count);
                     }
@@ -1245,7 +1245,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                         sema_type_format(param_t, exp_s, sizeof(exp_s));
                         sema_type_format(arg_t, got_s, sizeof(got_s));
                         snprintf(buf, sizeof(buf),
-                                 "argument %zu de '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                                 "invalid argument %zu to '%.*s': expected '%s', got '%s'",
                                  i + 1, (int)mname.length, mname.start, exp_s, got_s);
                         sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
                     }
@@ -1253,7 +1253,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 return resolve_type(s, em->op.return_type);
             }
             sema_error(s, callee->line, callee->col,
-                       "appel de méthode inconnu sur ce type");
+                       "unknown method call on this type");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         TypeDecl *td = find_type(s, st->name, st->name_len);
@@ -1265,7 +1265,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 return intro;
             }
             char buf[256];
-            snprintf(buf, sizeof(buf), "méthode '%.*s' inconnue sur le type '%.*s'",
+            snprintf(buf, sizeof(buf), "unknown method '%.*s' on type '%.*s'",
                      (int)mname.length, mname.start, (int)st->name_len, st->name);
             sema_error(s, mname.line, mname.col, buf);
             return make_simple_type(s->arena, STYPE_ERROR);
@@ -1273,7 +1273,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         if (m->is_static) {
             char buf[256];
             snprintf(buf, sizeof(buf),
-                     "la méthode '%.*s' est static : appelez-la via '%.*s.%.*s(...)'",
+                     "method '%.*s' is static: call it via '%.*s.%.*s(...)'",
                      (int)mname.length, mname.start,
                      (int)owner->name.length, owner->name.start,
                      (int)mname.length, mname.start);
@@ -1282,7 +1282,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         }
         if (!m->is_public && s->current_type != owner) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "la méthode '%.*s' de '%.*s' est privée",
+            snprintf(buf, sizeof(buf), "method '%.*s' on '%.*s' is private",
                      (int)mname.length, mname.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mname.line, mname.col, buf);
         }
@@ -1291,13 +1291,13 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             char buf[256];
             if (min_args == m->op.param_count) {
                 snprintf(buf, sizeof(buf),
-                         "méthode '%.*s.%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                         "method '%.*s.%.*s' expects %zu argument(s), got %zu",
                          (int)td->name.length, td->name.start,
                          (int)mname.length, mname.start,
                          m->op.param_count, expr->as.call.arg_count);
             } else {
                 snprintf(buf, sizeof(buf),
-                         "méthode '%.*s.%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                         "method '%.*s.%.*s' expects between %zu and %zu argument(s), got %zu",
                          (int)td->name.length, td->name.start,
                          (int)mname.length, mname.start,
                          min_args, m->op.param_count, expr->as.call.arg_count);
@@ -1313,7 +1313,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 sema_type_format(param_t, exp_s, sizeof(exp_s));
                 sema_type_format(arg_t, got_s, sizeof(got_s));
                 snprintf(buf, sizeof(buf),
-                         "argument %zu de '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                         "invalid argument %zu to '%.*s': expected '%s', got '%s'",
                          i + 1, (int)mname.length, mname.start, exp_s, got_s);
                 sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
             }
@@ -1322,7 +1322,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     }
 
     if (callee == NULL || callee->kind != EXPR_IDENT) {
-        sema_error(s, expr->line, expr->col, "appel de fonction invalide");
+        sema_error(s, expr->line, expr->col, "invalid function call");
         return make_simple_type(s->arena, STYPE_ERROR);
     }
 
@@ -1331,7 +1331,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     // Fonction native `print(...)`
     if (slice_eq_cstr(name.start, name.length, "print")) {
         if (expr->as.call.arg_count != 1) {
-            sema_error(s, expr->line, expr->col, "print() attend exactement 1 argument");
+            sema_error(s, expr->line, expr->col, "print() expects exactly 1 argument");
             return make_simple_type(s->arena, STYPE_VOID);
         }
         Expr *arg = expr->as.call.args[0];
@@ -1343,7 +1343,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             }
             if (!ok_to_s) {
                 sema_error(s, arg->line, arg->col,
-                           "print() attend une String ou un type avec '+op String to_s()'");
+                           "print() expects a String or a type implementing '+op String to_s()'");
             }
         } else if (arg->kind == EXPR_STRING) {
             check_print_interpolation(s, arg->as.literal.token);
@@ -1363,13 +1363,13 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
     // Fonction native `error("message")` : crée une valeur d'erreur pour un retour `!T`
     if (slice_eq_cstr(name.start, name.length, "error")) {
         if (expr->as.call.arg_count != 1) {
-            sema_error(s, expr->line, expr->col, "error() attend exactement 1 message String");
+            sema_error(s, expr->line, expr->col, "error() expects exactly 1 String message");
             return make_simple_type(s->arena, STYPE_ERROR_VAL);
         }
         Expr *arg = expr->as.call.args[0];
         SemaType *arg_type = check_expr(s, arg);
         if (!is_error_type(arg_type) && arg_type->kind != STYPE_STRING) {
-            sema_error(s, arg->line, arg->col, "error() attend une chaîne String");
+            sema_error(s, arg->line, arg->col, "error() expects a String");
         }
         return make_simple_type(s->arena, STYPE_ERROR_VAL);
     }
@@ -1384,11 +1384,11 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             char buf[256];
             if (min_params == max_params) {
                 snprintf(buf, sizeof(buf),
-                         "constructeur '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                         "constructor '%.*s' expects %zu argument(s), got %zu",
                          (int)name.length, name.start, max_params, expr->as.call.arg_count);
             } else {
                 snprintf(buf, sizeof(buf),
-                         "constructeur '%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                         "constructor '%.*s' expects between %zu and %zu argument(s), got %zu",
                          (int)name.length, name.start, min_params, max_params, expr->as.call.arg_count);
             }
             sema_error(s, expr->line, expr->col, buf);
@@ -1402,7 +1402,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
                 sema_type_format(param_t, exp_s, sizeof(exp_s));
                 sema_type_format(arg_t, got_s, sizeof(got_s));
                 snprintf(buf, sizeof(buf),
-                         "argument %zu du constructeur '%.*s' invalide : '%s' attendu, mais '%s' fourni",
+                         "invalid argument %zu to constructor '%.*s': expected '%s', got '%s'",
                          i + 1, (int)name.length, name.start, exp_s, got_s);
                 sema_error(s, expr->as.call.args[i]->line, expr->as.call.args[i]->col, buf);
             }
@@ -1425,11 +1425,11 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
         char buf[256];
         if (op->min_param_count == op->param_count) {
             snprintf(buf, sizeof(buf),
-                     "fonction '%.*s' attend %zu argument(s), mais %zu fourni(s)",
+                     "function '%.*s' expects %zu argument(s), got %zu",
                      (int)name.length, name.start, op->param_count, expr->as.call.arg_count);
         } else {
             snprintf(buf, sizeof(buf),
-                     "fonction '%.*s' attend entre %zu et %zu argument(s), mais %zu fourni(s)",
+                     "function '%.*s' expects between %zu and %zu argument(s), got %zu",
                      (int)name.length, name.start, op->min_param_count, op->param_count,
                      expr->as.call.arg_count);
         }
@@ -1446,7 +1446,7 @@ static SemaType *check_call_expr(Sema *s, Expr *expr) {
             sema_type_format(expected, exp_s, sizeof(exp_s));
             sema_type_format(actual, act_s, sizeof(act_s));
             snprintf(buf, sizeof(buf),
-                     "argument %zu de '%.*s' : type '%s' attendu, mais '%s' trouvé",
+                     "argument %zu to '%.*s': expected '%s', found '%s'",
                      i + 1, (int)(name.length < 64 ? name.length : 64), name.start, exp_s, act_s);
             sema_error(s, arg->line, arg->col, buf);
         }
@@ -1468,7 +1468,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     if (op == TOKEN_AMP_AMP || op == TOKEN_PIPE_PIPE) {
         if (left->kind != STYPE_BOOL || right->kind != STYPE_BOOL) {
             sema_error(s, expr->line, expr->col,
-                       "les opérateurs logiques && et || exigent deux opérandes de type bool");
+                       "logical operators '&&' and '||' require bool operands");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return make_simple_type(s->arena, STYPE_BOOL);
@@ -1509,7 +1509,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
             if (!ok) {
                 char buf[256];
                 snprintf(buf, sizeof(buf),
-                         "le type '%.*s' doit inclure 'use Equatable' ou 'use Comparable' pour utiliser == / !=",
+                         "type '%.*s' must include 'use Equatable' or 'use Comparable' to use '==' / '!='",
                          (int)common->name_len, common->name);
                 sema_error(s, expr->line, expr->col, buf);
                 return make_simple_type(s->arena, STYPE_ERROR);
@@ -1531,7 +1531,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
             if (!ok) {
                 char buf[256];
                 snprintf(buf, sizeof(buf),
-                         "le type '%.*s' doit inclure 'use Comparable' pour utiliser les opérateurs d'ordre",
+                         "type '%.*s' must include 'use Comparable' to use ordering operators",
                          (int)common->name_len, common->name);
                 sema_error(s, expr->line, expr->col, buf);
                 return make_simple_type(s->arena, STYPE_ERROR);
@@ -1540,7 +1540,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
         }
         if (!is_numeric(common)) {
             sema_error(s, expr->line, expr->col,
-                       "comparaison autorisée uniquement sur des types numériques ou Comparable");
+                       "comparison is only allowed on numeric or Comparable types");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return make_simple_type(s->arena, STYPE_BOOL);
@@ -1549,7 +1549,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
     if (op == TOKEN_PERCENT) {
         if (!is_concrete_int(common) && common->kind != STYPE_INT_UNTYPED) {
             sema_error(s, expr->line, expr->col,
-                       "l'opérateur '%' est autorisé uniquement sur des entiers");
+                       "modulo operator '%' is only allowed on integer types");
             return make_simple_type(s->arena, STYPE_ERROR);
         }
         return common;
@@ -1561,7 +1561,7 @@ static SemaType *check_binary_expr(Sema *s, Expr *expr) {
 
     if (!is_numeric(common)) {
         sema_error(s, expr->line, expr->col,
-                   "opération arithmétique autorisée uniquement sur des types numériques");
+                   "arithmetic operations are only allowed on numeric types");
         return make_simple_type(s->arena, STYPE_ERROR);
     }
     return common;
@@ -1605,7 +1605,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 result = s->current_ext_self;
             } else if (s->current_type == NULL || s->in_static_method) {
                 sema_error(s, expr->line, expr->col,
-                           "'self' ne peut être utilisé que dans une méthode d'instance, un constructeur ou 'extend'");
+                           "'self' can only be used inside an instance method, constructor, or 'extend'");
             } else {
                 SemaType *st = make_struct_type(s->arena, s->current_type->name.start,
                                                 s->current_type->name.length);
@@ -1636,7 +1636,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 // `&x` : autorisé uniquement sur une variable mutable (jamais sur const ni littéral)
                 if (operand == NULL || operand->kind != EXPR_IDENT) {
                     sema_error(s, expr->line, expr->col,
-                               "l'opérateur '&' ne peut s'appliquer qu'à une variable");
+                               "address-of operator '&' can only be applied to a variable");
                     break;
                 }
                 Token tok = operand->as.literal.token;
@@ -1674,7 +1674,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     char t_s[128], buf[256];
                     sema_type_format(inner, t_s, sizeof(t_s));
                     snprintf(buf, sizeof(buf),
-                             "impossible de déréférencer une valeur de type '%s' (pointeur *T requis)",
+                             "cannot dereference value of type '%s' (pointer '*T' required)",
                              t_s);
                     sema_error(s, expr->line, expr->col, buf);
                 } else {
@@ -1683,13 +1683,13 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             } else if (op == TOKEN_MINUS) {
                 if (!is_numeric(inner)) {
                     sema_error(s, expr->line, expr->col,
-                               "l'opérateur unaire '-' exige un type numérique");
+                               "unary '-' requires a numeric type");
                 } else {
                     result = inner;
                 }
             } else if (op == TOKEN_BANG) {
                 if (inner->kind != STYPE_BOOL) {
-                    sema_error(s, expr->line, expr->col, "l'opérateur '!' exige un bool");
+                    sema_error(s, expr->line, expr->col, "logical '!' requires a bool");
                 } else {
                     result = make_simple_type(s->arena, STYPE_BOOL);
                 }
@@ -1712,7 +1712,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 break;
             }
             if (!is_numeric(target) && target->kind != STYPE_CHAR && target->kind != STYPE_BOOL) {
-                sema_error(s, expr->line, expr->col, "conversion explicite invalide");
+                sema_error(s, expr->line, expr->col, "invalid explicit cast");
             } else {
                 result = target;
             }
@@ -1729,7 +1729,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 char o_s[64], buf[256];
                 sema_type_format(opt_type, o_s, sizeof(o_s));
                 snprintf(buf, sizeof(buf),
-                         "l'opérateur 'else' exige un type optionnel ?T à gauche (trouvé '%s')",
+                         "'else' operator requires an optional '?T' on the left (found '%s')",
                          o_s);
                 sema_error(s, expr->line, expr->col, buf);
                 break;
@@ -1739,7 +1739,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 sema_type_format(opt_type->inner, exp_s, sizeof(exp_s));
                 sema_type_format(fb_type, fb_s, sizeof(fb_s));
                 snprintf(buf, sizeof(buf),
-                         "valeur de secours après 'else' incompatible : '%s' attendu, '%s' trouvé",
+                         "incompatible fallback value after 'else': expected '%s', found '%s'",
                          exp_s, fb_s);
                 sema_error(s, expr->as.or_else.fallback_expr->line,
                            expr->as.or_else.fallback_expr->col, buf);
@@ -1758,7 +1758,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 char f_s[64], buf[256];
                 sema_type_format(fallible, f_s, sizeof(f_s));
                 snprintf(buf, sizeof(buf),
-                         "'catch' exige un appel faillible '!T' à gauche (trouvé '%s')", f_s);
+                         "'catch' requires a fallible '!T' expression on the left (found '%s')", f_s);
                 sema_error(s, expr->line, expr->col, buf);
                 break;
             }
@@ -1781,7 +1781,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     if (find_enum_variant(en, mem.start, mem.length) < 0) {
                         char buf[256];
                         snprintf(buf, sizeof(buf),
-                                 "variante '%.*s' inconnue dans l'énumération '%.*s'",
+                                 "unknown variant '%.*s' in enum '%.*s'",
                                  (int)mem.length, mem.start,
                                  (int)en->name.length, en->name.start);
                         sema_error(s, mem.line, mem.col, buf);
@@ -1800,7 +1800,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                         FieldDecl *f = find_field_in_hierarchy(s, static_td, mem.start, mem.length, &owner);
                         if (f == NULL) {
                             char buf[256];
-                            snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                            snprintf(buf, sizeof(buf), "unknown field '%.*s' on type '%.*s'",
                                      (int)mem.length, mem.start,
                                      (int)static_td->name.length, static_td->name.start);
                             sema_error(s, mem.line, mem.col, buf);
@@ -1817,7 +1817,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                         }
                         if (!f->is_public && s->current_type != owner) {
                             char buf[256];
-                            snprintf(buf, sizeof(buf), "l'attribut static '%.*s' de '%.*s' est privé",
+                            snprintf(buf, sizeof(buf), "static field '%.*s' on '%.*s' is private",
                                      (int)mem.length, mem.start,
                                      (int)owner->name.length, owner->name.start);
                             sema_error(s, mem.line, mem.col, buf);
@@ -1843,7 +1843,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     break;
                 }
                 char buf[256];
-                snprintf(buf, sizeof(buf), "propriété '%.*s' inconnue sur String",
+                snprintf(buf, sizeof(buf), "unknown property '%.*s' on String",
                          (int)mem.length, mem.start);
                 sema_error(s, mem.line, mem.col, buf);
                 break;
@@ -1856,7 +1856,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     break;
                 }
                 char buf[256];
-                snprintf(buf, sizeof(buf), "propriété '%.*s' inconnue sur cette collection",
+                snprintf(buf, sizeof(buf), "unknown property '%.*s' on this collection",
                          (int)mem.length, mem.start);
                 sema_error(s, mem.line, mem.col, buf);
                 break;
@@ -1867,7 +1867,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 FieldDecl *f = (td != NULL) ? find_field_in_hierarchy(s, td, mem.start, mem.length, &owner) : NULL;
                 if (f == NULL) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                    snprintf(buf, sizeof(buf), "unknown field '%.*s' on type '%.*s'",
                              (int)mem.length, mem.start, (int)st->name_len, st->name);
                     sema_error(s, mem.line, mem.col, buf);
                     break;
@@ -1875,7 +1875,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 if (f->is_static) {
                     char buf[256];
                     snprintf(buf, sizeof(buf),
-                             "l'attribut '%.*s' est static : accédez-y via '%.*s.%.*s'",
+                             "field '%.*s' is static: access it via '%.*s.%.*s'",
                              (int)mem.length, mem.start,
                              (int)owner->name.length, owner->name.start,
                              (int)mem.length, mem.start);
@@ -1884,7 +1884,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 }
                 if (!f->is_public && s->current_type != owner) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' est privé",
+                    snprintf(buf, sizeof(buf), "field '%.*s' on '%.*s' is private",
                              (int)mem.length, mem.start, (int)owner->name.length, owner->name.start);
                     sema_error(s, mem.line, mem.col, buf);
                     break;
@@ -1893,7 +1893,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                 break;
             }
             sema_error(s, expr->line, expr->col,
-                       "accès membre '.' non supporté sur ce type");
+                       "member access '.' is not supported on this type");
             break;
         }
 
@@ -1905,12 +1905,12 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
             }
             const SemaType *col = (tt->kind == STYPE_POINTER) ? tt->inner : tt;
             if (col == NULL || col->kind != STYPE_LIST) {
-                sema_error(s, expr->line, expr->col, "l'indexation '[i]' est uniquement supportée sur List<T>");
+                sema_error(s, expr->line, expr->col, "indexing '[i]' is only supported on List<T>");
                 break;
             }
             if (!is_concrete_int(it) && it->kind != STYPE_INT_UNTYPED) {
                 sema_error(s, expr->as.index_expr.index->line, expr->as.index_expr.index->col,
-                           "l'index d'une List<T> doit être un entier");
+                           "List<T> index must be an integer");
                 break;
             }
             result = col->inner;
@@ -1941,7 +1941,7 @@ static SemaType *check_expr(Sema *s, Expr *expr) {
                     if (!printable) {
                         char buf[256];
                         snprintf(buf, sizeof(buf),
-                                 "le type '%.*s' doit définir '+op String to_s()' pour être interpolé",
+                                 "type '%.*s' must define '+op String to_s()' to be interpolated",
                                  (int)pt->name_len, pt->name);
                         sema_error(s, part->line, part->col, buf);
                         continue;
@@ -1989,7 +1989,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
     SemaType *val_type = check_expr(s, stmt->as.assign.value);
 
     if (target == NULL) {
-        sema_error(s, stmt->line, stmt->col, "cible d'affectation invalide");
+        sema_error(s, stmt->line, stmt->col, "invalid assignment target");
         return;
     }
 
@@ -2038,7 +2038,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
                 FieldDecl *f = find_field_in_hierarchy(s, static_td, mem.start, mem.length, &owner);
                 if (f == NULL) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+                    snprintf(buf, sizeof(buf), "unknown field '%.*s' on type '%.*s'",
                              (int)mem.length, mem.start,
                              (int)static_td->name.length, static_td->name.start);
                     sema_error(s, mem.line, mem.col, buf);
@@ -2054,7 +2054,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
                 }
                 if (!f->is_public && s->current_type != owner) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "l'attribut static '%.*s' de '%.*s' est privé",
+                    snprintf(buf, sizeof(buf), "static field '%.*s' on '%.*s' is private",
                              (int)mem.length, mem.start,
                              (int)owner->name.length, owner->name.start);
                     sema_error(s, mem.line, mem.col, buf);
@@ -2062,7 +2062,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
                 }
                 if (f->is_const) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "impossible de modifier la constante static '%.*s.%.*s'",
+                    snprintf(buf, sizeof(buf), "cannot modify static constant '%.*s.%.*s'",
                              (int)static_td->name.length, static_td->name.start,
                              (int)mem.length, mem.start);
                     sema_error(s, mem.line, mem.col, buf);
@@ -2082,7 +2082,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
             VarSymbol *root = find_var(s, obj->as.literal.token.start, obj->as.literal.token.length);
             if (root != NULL && root->is_const) {
                 char buf[256];
-                snprintf(buf, sizeof(buf), "impossible de modifier un attribut de la constante '%.*s'",
+                snprintf(buf, sizeof(buf), "cannot modify a field of constant '%.*s'",
                          (int)root->length, root->name);
                 sema_error(s, target->line, target->col, buf);
                 return;
@@ -2090,7 +2090,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         }
         const SemaType *st = (obj_type->kind == STYPE_POINTER) ? obj_type->inner : obj_type;
         if (st == NULL || st->kind != STYPE_STRUCT) {
-            sema_error(s, target->line, target->col, "cible d'affectation membre invalide");
+            sema_error(s, target->line, target->col, "invalid member assignment target");
             return;
         }
         TypeDecl *td = find_type(s, st->name, st->name_len);
@@ -2098,14 +2098,14 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         FieldDecl *f = (td != NULL) ? find_field_in_hierarchy(s, td, mem.start, mem.length, &owner) : NULL;
         if (f == NULL) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "attribut '%.*s' inconnu dans le type '%.*s'",
+            snprintf(buf, sizeof(buf), "unknown field '%.*s' on type '%.*s'",
                      (int)mem.length, mem.start, (int)st->name_len, st->name);
             sema_error(s, mem.line, mem.col, buf);
             return;
         }
         if (!f->is_public && s->current_type != owner) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "l'attribut '%.*s' de '%.*s' est privé",
+            snprintf(buf, sizeof(buf), "field '%.*s' on '%.*s' is private",
                      (int)mem.length, mem.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mem.line, mem.col, buf);
             return;
@@ -2113,7 +2113,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         bool allow_const_init = (s->in_ctor && s->current_type == td && obj->kind == EXPR_SELF);
         if (f->is_const && !allow_const_init) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "impossible de modifier l'attribut constant '%.*s' de '%.*s'",
+            snprintf(buf, sizeof(buf), "cannot modify constant field '%.*s' on '%.*s'",
                      (int)mem.length, mem.start, (int)owner->name.length, owner->name.start);
             sema_error(s, mem.line, mem.col, buf);
             return;
@@ -2122,7 +2122,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         target->resolved_type = target_type;
     } else {
         sema_error(s, target->line, target->col,
-                   "cible d'affectation invalide (variable, champ ou *ptr attendu)");
+                   "invalid assignment target (expected variable, field, or *ptr)");
         return;
     }
 
@@ -2132,7 +2132,7 @@ static void check_assign_stmt(Sema *s, Stmt *stmt) {
         sema_type_format(target_type, t_s, sizeof(t_s));
         sema_type_format(val_type, v_s, sizeof(v_s));
         snprintf(buf, sizeof(buf),
-                 "affectation invalide : type '%s' attendu, mais '%s' trouvé", t_s, v_s);
+                 "invalid assignment: expected '%s', found '%s'", t_s, v_s);
         sema_error(s, stmt->line, stmt->col, buf);
     }
 }
@@ -2197,7 +2197,7 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
         char s_buf[64], buf[256];
         sema_type_format(subj, s_buf, sizeof(s_buf));
         snprintf(buf, sizeof(buf),
-                 "'switch' supporte uniquement les enums, entiers ou char (trouvé '%s')", s_buf);
+                 "'switch' only supports enums, integers, or char (found '%s')", s_buf);
         sema_error(s, stmt->as.switch_stmt.subject->line, stmt->as.switch_stmt.subject->col, buf);
         return;
     }
@@ -2220,12 +2220,12 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
                     sema_type_format(subj, exp_s, sizeof(exp_s));
                     sema_type_format(val_type, got_s, sizeof(got_s));
                     snprintf(buf, sizeof(buf),
-                             "case incompatible : variante de '%s' attendue, mais '%s' trouvé",
+                             "incompatible case: expected variant of '%s', found '%s'",
                              exp_s, got_s);
                     sema_error(s, c->line, c->col, buf);
                 } else if (c->value->kind != EXPR_MEMBER) {
                     sema_error(s, c->line, c->col,
-                               "la valeur d'un 'case' sur un enum doit être une constante 'Enum.Variante'");
+                               "enum 'case' value must be a constant 'Enum.Variant'");
                 } else if (en != NULL && covered != NULL) {
                     Token mem = c->value->as.member.member;
                     int idx = find_enum_variant(en, mem.start, mem.length);
@@ -2254,7 +2254,7 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
                 if (!covered[v]) {
                     char buf[256];
                     snprintf(buf, sizeof(buf),
-                             "switch non exhaustif sur '%.*s' : variante '%.*s' manquante (ajoutez un 'case' ou 'default')",
+                             "non-exhaustive switch on '%.*s': missing variant '%.*s' (add a 'case' or 'default')",
                              (int)en->name.length, en->name.start,
                              (int)en->variants[v].length, en->variants[v].start);
                     sema_error(s, stmt->line, stmt->col, buf);
@@ -2276,14 +2276,14 @@ static void check_switch_stmt(Sema *s, Stmt *stmt) {
                     sema_type_format(subj, exp_s, sizeof(exp_s));
                     sema_type_format(val_type, got_s, sizeof(got_s));
                     snprintf(buf, sizeof(buf),
-                             "case incompatible : type '%s' attendu, mais '%s' trouvé",
+                             "incompatible case: expected '%s', found '%s'",
                              exp_s, got_s);
                     sema_error(s, c->line, c->col, buf);
                 } else {
                     long long val = 0;
                     if (!eval_switch_const_int(c->value, &val)) {
                         sema_error(s, c->line, c->col,
-                                   "la valeur d'un 'case' doit être une constante littérale");
+                                   "'case' value must be a constant literal");
                     } else {
                         bool dup = false;
                         for (size_t j = 0; j < seen_count; j++) {
@@ -2370,7 +2370,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             SemaType *cond_type = check_expr(s, stmt->as.if_stmt.condition);
             if (!is_error_type(cond_type) && cond_type->kind != STYPE_BOOL) {
                 sema_error(s, stmt->as.if_stmt.condition->line, stmt->as.if_stmt.condition->col,
-                           "la condition d'un 'if' doit être de type bool");
+                           "'if' condition must be of type bool");
             }
             check_stmt(s, stmt->as.if_stmt.then_branch);
             if (stmt->as.if_stmt.else_branch != NULL) {
@@ -2387,7 +2387,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             SemaType *var_type = resolve_type(s, stmt->as.for_range.var_type);
             if (!is_error_type(var_type) && !is_concrete_int(var_type)) {
                 sema_error(s, stmt->line, stmt->col,
-                           "la variable d'une boucle for sur plage doit être un entier");
+                           "range 'for' loop variable must be an integer");
             }
             SemaType *start_type = check_expr(s, stmt->as.for_range.start);
             SemaType *end_type = check_expr(s, stmt->as.for_range.end);
@@ -2418,7 +2418,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
                     sema_type_format(var_type, v_s, sizeof(v_s));
                     sema_type_format(col->inner, e_s, sizeof(e_s));
                     snprintf(buf, sizeof(buf),
-                             "type de variable de boucle '%s' incompatible avec les éléments '%s'",
+                             "loop variable type '%s' is incompatible with element type '%s'",
                              v_s, e_s);
                     sema_error(s, stmt->line, stmt->col, buf);
                 }
@@ -2436,7 +2436,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             SemaType *cond_type = check_expr(s, stmt->as.for_cond.condition);
             if (!is_error_type(cond_type) && cond_type->kind != STYPE_BOOL) {
                 sema_error(s, stmt->as.for_cond.condition->line, stmt->as.for_cond.condition->col,
-                           "la condition d'un 'for' doit être de type bool");
+                           "'for' condition must be of type bool");
             }
             s->loop_depth++;
             check_stmt(s, stmt->as.for_cond.body);
@@ -2469,13 +2469,13 @@ static void check_stmt(Sema *s, Stmt *stmt) {
                 SemaType *val_type = check_expr(s, stmt->as.return_stmt.value);
                 if (s->current_return_type->kind == STYPE_VOID) {
                     sema_error(s, stmt->line, stmt->col,
-                               "une fonction 'void' ne peut pas retourner de valeur");
+                               "a 'void' function cannot return a value");
                 } else if (!types_compatible(s, s->current_return_type, val_type)) {
                     char r_s[64], v_s[64], buf[512];
                     sema_type_format(s->current_return_type, r_s, sizeof(r_s));
                     sema_type_format(val_type, v_s, sizeof(v_s));
                     snprintf(buf, sizeof(buf),
-                             "type de retour '%s' attendu, mais '%s' retourné", r_s, v_s);
+                             "expected return type '%s', found '%s'", r_s, v_s);
                     sema_error(s, stmt->line, stmt->col, buf);
                 }
             }
@@ -2484,13 +2484,13 @@ static void check_stmt(Sema *s, Stmt *stmt) {
 
         case STMT_BREAK:
             if (s->loop_depth == 0) {
-                sema_error(s, stmt->line, stmt->col, "'break' utilisé hors d'une boucle 'for'");
+                sema_error(s, stmt->line, stmt->col, "'break' used outside of a 'for' loop");
             }
             break;
 
         case STMT_CONTINUE:
             if (s->loop_depth == 0) {
-                sema_error(s, stmt->line, stmt->col, "'continue' utilisé hors d'une boucle 'for'");
+                sema_error(s, stmt->line, stmt->col, "'continue' used outside of a 'for' loop");
             }
             break;
 
@@ -2498,7 +2498,7 @@ static void check_stmt(Sema *s, Stmt *stmt) {
             SemaType *t = check_expr(s, stmt->as.expr_stmt.expr);
             if (t != NULL && t->kind == STYPE_FALLIBLE) {
                 sema_error(s, stmt->line, stmt->col,
-                           "erreur potentielle '!T' ignorée : utilisez 'catch err { ... }'");
+                           "unhandled fallible '!T' result: handle it with 'catch err { ... }'");
             }
             break;
         }
@@ -2522,7 +2522,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         if (slice_eq_cstr(en->name.start, en->name.length, "String") ||
             find_enum(&s, en->name.start, en->name.length) != NULL) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "énumération '%.*s' déjà définie",
+            snprintf(buf, sizeof(buf), "enum '%.*s' is already defined",
                      (int)en->name.length, en->name.start);
             sema_error(&s, en->line, en->col, buf);
             continue;
@@ -2535,7 +2535,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                              en->variants[b].start, en->variants[b].length)) {
                     char buf[256];
                     snprintf(buf, sizeof(buf),
-                             "variante '%.*s' définie en double dans l'énumération '%.*s'",
+                             "duplicate variant '%.*s' in enum '%.*s'",
                              (int)en->variants[b].length, en->variants[b].start,
                              (int)en->name.length, en->name.start);
                     sema_error(&s, en->variants[b].line, en->variants[b].col, buf);
@@ -2557,7 +2557,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             slice_eq_cstr(mx->name.start, mx->name.length, "Comparable") ||
             find_mixin(&s, mx->name.start, mx->name.length) != NULL) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "mixin '%.*s' déjà défini ou réservé",
+            snprintf(buf, sizeof(buf), "mixin '%.*s' is already defined or reserved",
                      (int)mx->name.length, mx->name.start);
             sema_error(&s, mx->line, mx->col, buf);
             continue;
@@ -2576,7 +2576,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             find_enum(&s, td->name.start, td->name.length) != NULL ||
             find_type(&s, td->name.start, td->name.length) != NULL) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "type '%.*s' déjà défini",
+            snprintf(buf, sizeof(buf), "type '%.*s' is already defined",
                      (int)td->name.length, td->name.start);
             sema_error(&s, td->line, td->col, buf);
             continue;
@@ -2586,7 +2586,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                 if (slice_eq(td->fields[a].name.start, td->fields[a].name.length,
                              td->fields[b].name.start, td->fields[b].name.length)) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "attribut '%.*s' défini en double dans '%.*s'",
+                    snprintf(buf, sizeof(buf), "duplicate field '%.*s' in '%.*s'",
                              (int)td->fields[b].name.length, td->fields[b].name.start,
                              (int)td->name.length, td->name.start);
                     sema_error(&s, td->fields[b].line, td->fields[b].col, buf);
@@ -2598,7 +2598,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                 if (slice_eq(td->methods[a].op.name.start, td->methods[a].op.name.length,
                              td->methods[b].op.name.start, td->methods[b].op.name.length)) {
                     char buf[256];
-                    snprintf(buf, sizeof(buf), "méthode '%.*s' définie en double dans '%.*s'",
+                    snprintf(buf, sizeof(buf), "duplicate method '%.*s' in '%.*s'",
                              (int)td->methods[b].op.name.length, td->methods[b].op.name.start,
                              (int)td->name.length, td->name.start);
                     sema_error(&s, td->methods[b].op.line, td->methods[b].op.col, buf);
@@ -2630,7 +2630,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             MixinDecl *mx = find_mixin(&s, uname.start, uname.length);
             if (mx == NULL) {
                 char buf[256];
-                snprintf(buf, sizeof(buf), "mixin '%.*s' inconnu dans le type '%.*s'",
+                snprintf(buf, sizeof(buf), "unknown mixin '%.*s' in type '%.*s'",
                          (int)uname.length, uname.start,
                          (int)td->name.length, td->name.start);
                 sema_error(&s, uname.line, uname.col, buf);
@@ -2652,7 +2652,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                                      mx->fields[f].name.start, mx->fields[f].name.length)) {
                             char buf[256];
                             snprintf(buf, sizeof(buf),
-                                     "conflit d'attribut '%.*s' injecté par le mixin '%.*s' dans '%.*s'",
+                                     "field conflict '%.*s' injected by mixin '%.*s' into '%.*s'",
                                      (int)mx->fields[f].name.length, mx->fields[f].name.start,
                                      (int)mx->name.length, mx->name.start,
                                      (int)td->name.length, td->name.start);
@@ -2721,7 +2721,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                                      ext->methods[m].op.name.start, ext->methods[m].op.name.length)) {
                             char buf[256];
                             snprintf(buf, sizeof(buf),
-                                     "la méthode '%.*s' existe déjà sur '%.*s'",
+                                     "method '%.*s' already exists on '%.*s'",
                                      (int)ext->methods[m].op.name.length, ext->methods[m].op.name.start,
                                      (int)td->name.length, td->name.start);
                             sema_error(&s, ext->methods[m].op.line, ext->methods[m].op.col, buf);
@@ -2757,7 +2757,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         TypeDecl *parent = find_type(&s, td->parent_name.start, td->parent_name.length);
         if (parent == NULL) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "type parent '%.*s' inconnu pour '%.*s'",
+            snprintf(buf, sizeof(buf), "unknown parent type '%.*s' for '%.*s'",
                      (int)td->parent_name.length, td->parent_name.start,
                      (int)td->name.length, td->name.start);
             sema_error(&s, td->parent_name.line, td->parent_name.col, buf);
@@ -2765,7 +2765,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         }
         if (parent == td || is_subtype_of(&s, parent, td)) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "cycle d'héritage détecté pour le type '%.*s'",
+            snprintf(buf, sizeof(buf), "inheritance cycle detected for type '%.*s'",
                      (int)td->name.length, td->name.start);
             sema_error(&s, td->line, td->col, buf);
             continue;
@@ -2776,7 +2776,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                                         td->fields[f].name.length, &owner) != NULL) {
                 char buf[256];
                 snprintf(buf, sizeof(buf),
-                         "l'attribut '%.*s' de '%.*s' redéfinit un attribut déjà hérité de '%.*s'",
+                         "field '%.*s' on '%.*s' redefines an inherited field from '%.*s'",
                          (int)td->fields[f].name.length, td->fields[f].name.start,
                          (int)td->name.length, td->name.start,
                          (int)owner->name.length, owner->name.start);
@@ -2802,7 +2802,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             if (!valid) {
                 char buf[256];
                 snprintf(buf, sizeof(buf),
-                         "le type '%.*s' utilise 'Comparable' et doit définir '+op i32 cmp(%.*s other)'",
+                         "type '%.*s' uses 'Comparable' and must define '+op i32 cmp(%.*s other)'",
                          (int)td->name.length, td->name.start,
                          (int)td->name.length, td->name.start);
                 sema_error(&s, td->line, td->col, buf);
@@ -2820,7 +2820,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             if (!valid) {
                 char buf[256];
                 snprintf(buf, sizeof(buf),
-                         "le type '%.*s' utilise 'Equatable' et doit définir '+op bool eq(%.*s other)'",
+                         "type '%.*s' uses 'Equatable' and must define '+op bool eq(%.*s other)'",
                          (int)td->name.length, td->name.start,
                          (int)td->name.length, td->name.start);
                 sema_error(&s, td->line, td->col, buf);
@@ -2833,7 +2833,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
         OpDecl *decl = program->ops[i];
         if (find_op(&s, decl->name.start, decl->name.length) != NULL) {
             char buf[256];
-            snprintf(buf, sizeof(buf), "fonction '%.*s' déjà définie",
+            snprintf(buf, sizeof(buf), "function '%.*s' is already defined",
                      (int)decl->name.length, decl->name.start);
             sema_error(&s, decl->line, decl->col, buf);
             continue;
@@ -2889,7 +2889,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
             SemaType *ft = resolve_type(&s, td->fields[f].type);
             if (ft->kind == STYPE_VOID) {
                 sema_error(&s, td->fields[f].line, td->fields[f].col,
-                           "un attribut ne peut pas être de type 'void'");
+                           "a field cannot have type 'void'");
             }
             if (td->fields[f].default_init != NULL) {
                 SemaType *it = check_expr(&s, td->fields[f].default_init);
@@ -2898,7 +2898,7 @@ bool sema_check_program(const char *filename, Program *program, Arena *arena) {
                     sema_type_format(ft, f_s, sizeof(f_s));
                     sema_type_format(it, i_s, sizeof(i_s));
                     snprintf(buf, sizeof(buf),
-                             "valeur par défaut incompatible pour l'attribut '%.*s' : '%s' attendu, '%s' trouvé",
+                             "incompatible default value for field '%.*s': expected '%s', found '%s'",
                              (int)td->fields[f].name.length, td->fields[f].name.start, f_s, i_s);
                     sema_error(&s, td->fields[f].line, td->fields[f].col, buf);
                 }
