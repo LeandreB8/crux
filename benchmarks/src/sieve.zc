@@ -1,0 +1,31 @@
+import "std/io"
+
+const N: i64 := 1_000_000
+
+fn main() -> i32 {
+    is_prime: u8[1000001] := uninit
+    for i in 0..1000001 {
+        is_prime[i] = 1u8
+    }
+    is_prime[0] = 0u8
+    is_prime[1] = 0u8
+    p: i64 := 2
+    while p * p <= N {
+        if is_prime[p] == 1u8 {
+            m: i64 := p * p
+            while m <= N {
+                is_prime[m] = 0u8
+                m += p
+            }
+        }
+        p += 1
+    }
+    count: i64 := 0
+    for i in 2..1000001 {
+        if is_prime[i] == 1u8 {
+            count += 1
+        }
+    }
+    print_i64("res", count)
+    0
+}

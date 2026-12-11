@@ -1,0 +1,16 @@
+// Benchmark 6 : Allocations temporaires intensives (30_000 itérations avec liste + string)
+op i32 main(List<String> args) {
+    var i64 total = 0
+    for (i32 it in 0..30000) {
+        mem {
+            var List<i32> tmp = List<i32>()
+            for (i32 j in 0..64) {
+                tmp.push(it + j)
+            }
+            var String tag = "iter={it}:last={tmp[63]}"
+            total += i64(tmp[0]) + i64(tmp[63]) + i64(tag.len)
+        }
+    }
+    print("{total}\n")
+    return 0
+}

@@ -1,0 +1,37 @@
+import "std/io"
+
+struct Particle {
+    x: f64
+    y: f64
+    vx: f64
+    vy: f64
+}
+
+fn step(p: &Particle, dt: f64) {
+    p.vy -= 9.81 * dt
+    p.x += p.vx * dt
+    p.y += p.vy * dt
+    if p.y < 0.0 {
+        p.y = -p.y
+        p.vy = -p.vy * 0.9
+    }
+}
+
+fn main() -> i32 {
+    ps: Particle[5000] := uninit
+    for i in 0..5000 {
+        fi := f64(i)
+        ps[i] = Particle { x: fi * 0.1, y: fi * 0.2 + 10.0, vx: 1.5, vy: 0.5 }
+    }
+    for t in 0..100 {
+        for i in 0..5000 {
+            ps[i].step(0.016)
+        }
+    }
+    sum: f64 := 0.0
+    for i in 0..5000 {
+        sum += ps[i].x + ps[i].y
+    }
+    print_i64("res", i64(sum))
+    0
+}

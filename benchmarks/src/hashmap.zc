@@ -1,0 +1,54 @@
+import "std/io"
+
+const CAP: i64 := 262144
+const MASK: u64 := 262143u64
+
+fn hash_u64(v: u64) -> u64 {
+    x := v
+    x = (x ^ (x >> 30u64)) * 0xbf58476d1ce4e5b9u64
+    x = (x ^ (x >> 27u64)) * 0x94d049bb133111ebu64
+    x ^ (x >> 31u64)
+}
+
+fn main() -> i32 {
+    states: u8[262144] := uninit
+    keys: i64[262144] := uninit
+    vals: i64[262144] := uninit
+    for i in 0..262144 {
+        states[i] = 0u8
+    }
+    k: i64 := 1
+    for i in 0..150000 {
+        k = (k * 1103515245 + 12345) % 2147483647
+        key := k % 100000
+        idx := hash_u64(u64(key)) & MASK
+        for probe in 0..262144 {
+            if states[idx] == 0u8 || keys[idx] == key {
+                states[idx] = 1u8
+                keys[idx] = key
+                vals[idx] = i64(i)
+                break
+            }
+            idx = (idx + 1u64) & MASK
+        }
+    }
+    sum: i64 := 0
+    k = 1
+    for i in 0..150000 {
+        k = (k * 1103515245 + 12345) % 2147483647
+        key := k % 100000
+        idx := hash_u64(u64(key)) & MASK
+        for probe in 0..262144 {
+            if states[idx] == 0u8 {
+                break
+            }
+            if keys[idx] == key {
+                sum += vals[idx]
+                break
+            }
+            idx = (idx + 1u64) & MASK
+        }
+    }
+    print_i64("res", sum)
+    0
+}

@@ -1,0 +1,31 @@
+import "std/io"
+
+fn decimal_len(v: i64) -> i64 {
+    if v == 0 {
+        return 1
+    }
+    x := v
+    n: i64 := 0
+    for step in 0..20 {
+        if x <= 0 {
+            break
+        }
+        x /= 10
+        n += 1
+    }
+    n
+}
+
+fn main() -> i32 {
+    total: i64 := 0
+    for it in 0..30000 {
+        tmp: i32[64] := uninit
+        for j in 0..64 {
+            tmp[j] = i32(it + j)
+        }
+        tag_len := 11 + decimal_len(i64(it)) + decimal_len(i64(tmp[63]))
+        total += i64(tmp[0]) + i64(tmp[63]) + tag_len
+    }
+    print_i64("res", total)
+    0
+}

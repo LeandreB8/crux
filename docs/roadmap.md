@@ -58,4 +58,4 @@ On construit le compilateur par **jalons fonctionnels** : à la fin de chaque ve
 - [x] Mode `--release` sur `crux build` / `crux run` (`-O3 -march=native -flto -DNDEBUG`, suppression des vérifications redondantes)
 - [x] Optimisations Codegen C : constantes repliées à la compilation (constant folding), interpolation `String` en un seul buffer (sans allocations intermédiaires), inlining des petites méthodes
 - [x] Optimisations mémoire : pools / réutilisation des arènes `mem { ... }`, audit zéro fuite (AddressSanitizer / Valgrind) et empreinte RAM minimale sur `List`/`Dict`/`Set`
-- [ ] Suite de benchmarks complète **Crux vs C / Rust / Go / Python** (vitesse CPU + pic mémoire RSS) sur calculs, strings, structures de données et POO
+- [x] Suite de benchmarks complète **Crux vs C / C++ / Rust / ZC / Go / Java / JS / Python / Lua / Ruby** (vitesse CPU + pic mémoire RSS) sur calculs, strings, structures de données, POO et arènes

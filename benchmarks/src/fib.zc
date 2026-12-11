@@ -1,0 +1,14 @@
+import "std/io"
+
+fn fib(n: i64) -> i64 {
+    if n <= 1 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+fn main() -> i32 {
+    res := fib(38)
+    print_i64("res", res)
+    0
+}

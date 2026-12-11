@@ -1,0 +1,31 @@
+// Benchmark 1 : Crible d'Ératosthène jusqu'à 1_000_000
+op i32 main(List<String> args) {
+    mem {
+        const i32 N = 1000000
+        var List<u8> is_prime = List<u8>()
+        for (i32 i in 0..N + 1) {
+            is_prime.push(1)
+        }
+        is_prime[0] = 0
+        is_prime[1] = 0
+        var i32 p = 2
+        for (p * p <= N) {
+            if (is_prime[u64(p)] == 1) {
+                var i32 m = p * p
+                for (m <= N) {
+                    is_prime[u64(m)] = 0
+                    m += p
+                }
+            }
+            p += 1
+        }
+        var i64 count = 0
+        for (i32 i in 2..N + 1) {
+            if (is_prime[u64(i)] == 1) {
+                count += 1
+            }
+        }
+        print("{count}\n")
+    }
+    return 0
+}

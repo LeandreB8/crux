@@ -1,0 +1,39 @@
+import "std/io"
+
+fn main() -> i32 {
+    total: i64 := 0
+    line := b"  12,34,56,78,90  "
+    for iter in 0..50000 {
+        start: i64 := 0
+        for s in 0..18 {
+            if line[s] != ' ' {
+                start = i64(s)
+                break
+            }
+        }
+        end: i64 := 18
+        for e in 0..18 {
+            pos := 17 - i64(e)
+            if line[pos] != ' ' {
+                end = pos + 1
+                break
+            }
+        }
+        acc: i64 := 0
+        for idx in 0..18 {
+            p := i64(idx)
+            if p >= start && p < end {
+                c := line[p]
+                if c == ',' {
+                    total += acc
+                    acc = 0
+                } else {
+                    acc = acc * 10 + i64(c - '0')
+                }
+            }
+        }
+        total += acc
+    }
+    print_i64("res", total)
+    0
+}

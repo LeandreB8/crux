@@ -1,0 +1,13 @@
+// Benchmark 2 : Fibonacci récursif fib(38)
+op i64 fib(i64 n) {
+    if (n <= 1) {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+op i32 main(List<String> args) {
+    var i64 res = fib(38)
+    print("{res}\n")
+    return 0
+}

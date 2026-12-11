@@ -1,0 +1,21 @@
+// Benchmark 4 : Table de hachage Dict<i64, i64> (150_000 insertions + 150_000 lookups)
+op i32 main(List<String> args) {
+    mem {
+        const i64 N = 150000
+        var Dict<i64, i64> map = Dict<i64, i64>()
+        var i64 k = 1
+        for (i64 i in 0..N) {
+            k = (k * 1103515245 + 12345) % 2147483647
+            map.set(k % 100000, i)
+        }
+        var i64 sum = 0
+        k = 1
+        for (i64 i in 0..N) {
+            k = (k * 1103515245 + 12345) % 2147483647
+            var i64 v = map.get(k % 100000) else 0
+            sum += v
+        }
+        print("{sum}\n")
+    }
+    return 0
+}

@@ -1319,6 +1319,7 @@ static void emit_self_arg(Codegen *cg, const Expr *obj) {
         return;
     }
     bool is_lvalue = (obj->kind == EXPR_IDENT || obj->kind == EXPR_MEMBER ||
+                      obj->kind == EXPR_INDEX ||
                       (obj->kind == EXPR_UNARY && obj->as.unary.op == TOKEN_STAR));
     if (is_lvalue) {
         fputs("&(", cg->out);

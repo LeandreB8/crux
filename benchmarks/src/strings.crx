@@ -1,0 +1,17 @@
+// Benchmark 5 : Traitement de chaînes & parsing (50_000 lignes trim + split + parse_i32)
+op i32 main(List<String> args) {
+    var i64 total = 0
+    for (i32 i in 0..50000) {
+        mem {
+            var String line = "  12,34,56,78,90  "
+            var String clean = line.trim()
+            var List<String> parts = clean.split(",")
+            for (u64 j in 0..parts.len) {
+                var i32 v = parts[j].parse_i32() catch err { return 1 }
+                total += i64(v)
+            }
+        }
+    }
+    print("{total}\n")
+    return 0
+}
