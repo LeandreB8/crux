@@ -1,263 +1,263 @@
-# Guide complet du langage Crux
+# Complete Crux Language Guide
 
-Bienvenue dans la documentation officielle de **Crux** (`.crx`). Ce guide couvre l'ensemble du langage, de ses bases syntaxiques jusqu'à la gestion mémoire par arènes, la bibliothèque standard et l'interopérabilité C.
-
----
-
-## Table des matières
-
-1. [Premiers pas & CLI](#1-premiers-pas--cli)
-2. [Syntaxe fondamentale](#2-syntaxe-fondamentale)
-3. [Types, variables et constantes](#3-types-variables-et-constantes)
-4. [Chaînes de caractères (`String`) & `print`](#4-chaînes-de-caractères-string--print)
-5. [Opérateurs et structures de contrôle](#5-opérateurs-et-structures-de-contrôle)
-6. [Fonctions (`op`) et paramètres par défaut](#6-fonctions-op-et-paramètres-par-défaut)
-7. [Pointeurs, Null-Safety et gestion d'erreurs](#7-pointeurs-null-safety-et-gestion-derreurs)
-8. [Programmation orientée objet (`type`, `mixin`, `enum`, `extend`)](#8-programmation-orientée-objet-type-mixin-enum-extend)
-9. [Collections natives](#9-collections-natives)
-10. [Entrées / Sorties (`fs` et `input`)](#10-entrées--sorties-fs-et-input)
-11. [Mémoire et arènes (`mem`)](#11-mémoire-et-arènes-mem)
-12. [Modules (`import`) et bibliothèque standard (`std/`)](#12-modules-import-et-bibliothèque-standard-std)
-13. [Interopérabilité C (`extern "C"`)](#13-interopérabilité-c-extern-c)
-14. [Outillage : formateur, LSP et mode `--release`](#14-outillage--formateur-lsp-et-mode---release)
+Welcome to the official documentation for **Crux** (`.crx`). This guide covers the entire language, from core syntax to arena memory management, the standard library, and C interoperability.
 
 ---
 
-## 1. Premiers pas & CLI
+## Table of Contents
 
-Un programme minimal (`hello.crx`) :
+1. [Getting Started & CLI](#1-getting-started--cli)
+2. [Core Syntax](#2-core-syntax)
+3. [Types, Variables & Constants](#3-types-variables--constants)
+4. [Strings (`String`) & `print`](#4-strings-string--print)
+5. [Operators & Control Flow](#5-operators--control-flow)
+6. [Functions (`op`) & Default Parameters](#6-functions-op--default-parameters)
+7. [Pointers, Null-Safety & Error Handling](#7-pointers-null-safety--error-handling)
+8. [Object-Oriented Programming (`type`, `mixin`, `enum`, `extend`)](#8-object-oriented-programming-type-mixin-enum-extend)
+9. [Built-in Collections](#9-built-in-collections)
+10. [Input / Output (`fs` & `input`)](#10-input--output-fs--input)
+11. [Memory & Arenas (`mem`)](#11-memory--arenas-mem)
+12. [Modules (`import`) & Standard Library (`std/`)](#12-modules-import--standard-library-std)
+13. [C Interoperability (`extern "C"`)](#13-c-interoperability-extern-c)
+14. [Tooling: Formatter, LSP & `--release` Mode](#14-tooling-formatter-lsp--release-mode)
+
+---
+
+## 1. Getting Started & CLI
+
+A minimal program (`hello.crx`):
 
 ```crux
 op i32 main(List<String> args) {
-    print("Bonjour depuis Crux !\n")
+    print("Hello from Crux!\n")
     return 0
 }
 ```
 
-Exécution et compilation :
+Running and building:
 
 ```bash
-crux run hello.crx                 # Compile et exécute
-crux build hello.crx               # Génère le binaire ./hello
-crux build --release hello.crx     # Compile avec -O3 -march=native -flto -DNDEBUG
-crux check hello.crx               # Vérifie syntaxe et types sans produire de binaire
-crux fmt hello.crx                 # Formate le fichier source en place
-crux emit-c hello.crx              # Affiche le code C11 généré
+crux run hello.crx                 # Compile and run
+crux build hello.crx               # Build native binary ./hello
+crux build --release hello.crx     # Build with -O3 -march=native -flto -DNDEBUG
+crux check hello.crx               # Check syntax and types without building
+crux fmt hello.crx                 # Format source file in place
+crux emit-c hello.crx              # Print generated C11 code
 ```
 
 ---
 
-## 2. Syntaxe fondamentale
+## 2. Core Syntax
 
-Crux applique la règle **« une seule façon de faire chaque chose »** :
+Crux follows the rule **"one clear way to do each thing"**:
 
-* **Extension** : `.crx` (encodage UTF-8).
-* **Fin d'instruction** : le retour à la ligne termine l'instruction (pas de `;` obligatoire).
-* **Blocs** : délimités par `{ ... }`.
-* **Commentaires** : uniquement sur une ligne avec `//` (pas de `/* ... */`).
-* **Un mot-clé devant chaque déclaration** : `var`, `const`, `op`, `type`, `mixin`, `enum`, `extend`, `import`, `extern`.
-* **Mots-clés réservés** :
+* **File extension**: `.crx` (UTF-8 encoded).
+* **Statement terminator**: newline (no mandatory `;`).
+* **Blocks**: delimited by `{ ... }`.
+* **Comments**: single-line only with `//` (no `/* ... */`).
+* **Keyword before every declaration**: `var`, `const`, `op`, `type`, `mixin`, `enum`, `extend`, `import`, `extern`.
+* **Reserved keywords**:
   `var`, `const`, `op`, `type`, `mixin`, `enum`, `extend`, `use`, `import`, `extern`, `mem`, `static`, `if`, `else`, `for`, `in`, `switch`, `case`, `default`, `break`, `continue`, `return`, `catch`, `self`, `none`, `true`, `false`, `void`.
 
 ---
 
-## 3. Types, variables et constantes
+## 3. Types, Variables & Constants
 
-### Déclarations
+### Declarations
 
-Le **type précède toujours le nom** :
+The **type always precedes the name**:
 
 ```crux
-var i32 compteur = 0          // Variable modifiable
-const f64 PI = 3.14159        // Constante immuable
-var bool actif = true
-var char lettre = 'A'
+var i32 count = 0             // Mutable variable
+const f64 PI = 3.14159        // Immutable constant
+var bool active = true
+var char letter = 'A'
 ```
 
-### Types primitifs
+### Primitive Types
 
-Tous les types numériques ont une taille explicite :
+All numeric types have explicit bit widths:
 
-| Catégorie | Types |
+| Category | Types |
 | :--- | :--- |
-| Entiers signés | `i8`, `i16`, `i32`, `i64` |
-| Entiers non signés | `u8`, `u16`, `u32`, `u64` |
-| Flottants | `f32`, `f64` |
-| Autres | `bool`, `char`, `void` (retour d'`op` uniquement) |
+| Signed integers | `i8`, `i16`, `i32`, `i64` |
+| Unsigned integers | `u8`, `u16`, `u32`, `u64` |
+| Floating point | `f32`, `f64` |
+| Other | `bool`, `char`, `void` (`op` return type only) |
 
-### Typage strict & conversions explicites
+### Strict Typing & Explicit Casts
 
-Il n'existe **aucune conversion implicite** entre types numériques (ex. `i32 + f64` est refusé à la compilation). Les conversions s'écrivent avec le nom du type cible :
+There are **zero implicit conversions** between numeric types (e.g. `i32 + f64` is a compile-time error). Convert explicitly using the target type name:
 
 ```crux
 var i32 a = 5
 var f64 b = f64(a) + 2.5
-var i32 tronque = i32(b)      // 7
+var i32 truncated = i32(b)    // 7
 ```
 
 ---
 
-## 4. Chaînes de caractères (`String`) & `print`
+## 4. Strings (`String`) & `print`
 
-### Représentation et interpolation
+### Representation & Interpolation
 
-`String` est une chaîne UTF-8 native stockant sa longueur en octets (accès `.len` en O(1)) avec un octet nul `\0` caché pour la compatibilité C directe via `.cstr`.
+`String` is a native UTF-8 string storing its byte length (`.len` in O(1)) with a hidden trailing `\0` byte for zero-copy C FFI via `.cstr`.
 
-Toute expression placée entre `{...}` dans un littéral `String` est interpolée et vérifiée à la compilation :
+Any expression inside `{...}` in a `String` literal is interpolated and type-checked at compile time:
 
 ```crux
-var String nom = "Crux"
-var i32 version = 7
-var String msg = "Langage {nom} v0.{version}"
+var String name = "Crux"
+var i32 minor = 7
+var String msg = "{name} v0.{minor}"
 ```
 
-`print(...)` affiche sans ajouter de retour à la ligne automatique (utilisez `\n` explicitement) :
+`print(...)` outputs without an automatic newline (use `\n` explicitly):
 
 ```crux
 print("{msg}\n")
 ```
 
-### Propriétés et méthodes natives de `String`
+### Native `String` Properties & Methods
 
-Disponibles partout, sans `import` :
+Available everywhere without any `import`:
 
-| Membre | Retour | Description |
+| Member | Return | Description |
 | :--- | :--- | :--- |
-| `s.len` | `u64` | Longueur en octets (O(1)) |
-| `s.cstr` | `*u8` | Pointeur C terminé par `\0` (sans copie) |
-| `s.is_empty()` | `bool` | Vrai si `s.len == 0` |
-| `s.contains(sub)` | `bool` | Vrai si `sub` apparaît dans `s` |
-| `s.starts_with(pre)` | `bool` | Vrai si `s` commence par `pre` |
-| `s.ends_with(suf)` | `bool` | Vrai si `s` se termine par `suf` |
-| `s.trim()` | `String` | Supprime les espaces/retours en début et fin |
-| `s.split(sep)` | `List<String>` | Découpe la chaîne selon le séparateur `sep` |
-| `s.parse_i32()` | `!i32` | Convertit en `i32` (faillible, à gérer avec `catch`) |
-| `s.parse_f64()` | `!f64` | Convertit en `f64` (faillible, à gérer avec `catch`) |
+| `s.len` | `u64` | Length in bytes (O(1)) |
+| `s.cstr` | `*u8` | NUL-terminated C pointer (zero copy) |
+| `s.is_empty()` | `bool` | True if `s.len == 0` |
+| `s.contains(sub)` | `bool` | True if `sub` occurs in `s` |
+| `s.starts_with(pre)` | `bool` | True if `s` starts with `pre` |
+| `s.ends_with(suf)` | `bool` | True if `s` ends with `suf` |
+| `s.trim()` | `String` | Strips leading and trailing whitespace |
+| `s.split(sep)` | `List<String>` | Splits string by separator `sep` |
+| `s.parse_i32()` | `!i32` | Parses as `i32` (fallible, handle with `catch`) |
+| `s.parse_f64()` | `!f64` | Parses as `f64` (fallible, handle with `catch`) |
 
-Exemple :
+Example:
 
 ```crux
-var String ligne = "  10, 20, 30  "
-var List<String> parts = ligne.trim().split(",")
-var i32 somme = 0
+var String line = "  10, 20, 30  "
+var List<String> parts = line.trim().split(",")
+var i32 sum = 0
 
 for (String p in parts) {
     var i32 n = p.trim().parse_i32() catch err {
-        print("Erreur de parsing : {err}\n")
+        print("Parse error: {err}\n")
         return 1
     }
-    somme += n
+    sum += n
 }
-print("Somme = {somme}\n")
+print("Sum = {sum}\n")
 ```
 
 ---
 
-## 5. Opérateurs et structures de contrôle
+## 5. Operators & Control Flow
 
-### Opérateurs
+### Operators
 
-* Arithmétiques : `+`, `-`, `*`, `/`, `%`
-* Affectation composée : `=`, `+=`, `-=`, `*=`, `/=`
-* Comparaison : `==`, `!=`, `<`, `<=`, `>`, `>=`
-* Logiques : `&&`, `||`, `!`
-* Adresse / déréférencement : `&x`, `*ptr`
+* Arithmetic: `+`, `-`, `*`, `/`, `%`
+* Compound assignment: `=`, `+=`, `-=`, `*=`, `/=`
+* Comparison: `==`, `!=`, `<`, `<=`, `>`, `>=`
+* Logical: `&&`, `||`, `!`
+* Address-of / dereference: `&x`, `*ptr`
 
-### Conditions : `if` / `else`
+### Conditionals: `if` / `else`
 
-Les parenthèses autour de la condition sont obligatoires. `else` se place **sur une nouvelle ligne** après `}` :
+Parentheses around conditions are mandatory. `else` is placed **on a new line** after `}`:
 
 ```crux
 if (score >= 100) {
-    print("Victoire !\n")
+    print("Victory!\n")
 }
 else if (score >= 50) {
-    print("Bien joué\n")
+    print("Well played\n")
 }
 else {
-    print("Essaie encore\n")
+    print("Try again\n")
 }
 ```
 
-### Branchement multiple : `switch`
+### Multi-way Branching: `switch`
 
-Chaque `case` possède son propre bloc `{ ... }` (pas de fallthrough implicite) :
+Each `case` has its own `{ ... }` block (no implicit fallthrough). Switches on `enum` values are checked for **exhaustiveness** at compile time:
 
 ```crux
 switch (code) {
     case 200 { print("OK\n") }
-    case 404 { print("Introuvable\n") }
+    case 404 { print("Not Found\n") }
     default { print("Code {code}\n") }
 }
 ```
 
-### La boucle unique : `for`
+### The Single Loop: `for`
 
-Crux n'a qu'un seul mot-clé de boucle (`for`), décliné en quatre formes :
+Crux has one loop keyword (`for`) with four forms:
 
 ```crux
-// 1. Plage entière (0 inclus à 10 exclu)
+// 1. Integer range (0 inclusive to 10 exclusive)
 for (i32 i in 0..10) {
     print("{i} ")
 }
 
-// 2. Parcours d'une collection (List, etc.)
+// 2. Collection iteration
 for (String arg in args) {
     print("{arg}\n")
 }
 
-// 3. Condition (équivalent while)
+// 3. Condition loop (while equivalent)
 var i32 n = 5
 for (n > 0) {
     n -= 1
 }
 
-// 4. Boucle infinie
+// 4. Infinite loop
 for () {
     break
 }
 ```
 
-`break` (sortir de la boucle) et `continue` (passer à l'itération suivante) fonctionnent dans toutes les formes de `for`.
+`break` and `continue` work in all forms of `for`.
 
 ---
 
-## 6. Fonctions (`op`) et paramètres par défaut
+## 6. Functions (`op`) & Default Parameters
 
-Toute fonction commence par `op`, suivi du type de retour (`void` si aucun), du nom et des paramètres :
+Every function starts with `op`, followed by return type (`void` if none), name, and parameters:
 
 ```crux
 op i32 add(i32 a, i32 b) {
     return a + b
 }
 
-op void greet(String nom = "monde", i32 fois = 1) {
-    for (i32 i in 0..fois) {
-        print("Salut {nom} !\n")
+op void greet(String name = "world", i32 times = 1) {
+    for (i32 i in 0..times) {
+        print("Hello {name}!\n")
     }
 }
 ```
 
-Les paramètres ayant une valeur par défaut doivent être placés **en fin de liste**. Cela fonctionne sur les fonctions, méthodes, extensions et constructeurs.
+Parameters with default values must be placed **at the end** of the parameter list. Default parameters work on functions, methods, extensions, and constructors.
 
-### Point d'entrée `main`
+### Entry Point `main`
 
 ```crux
 op i32 main(List<String> args) {
-    // args[0] = nom du programme, args.len = nombre d'arguments
+    // args[0] = program name, args.len = argument count
     return 0
 }
 ```
 
 ---
 
-## 7. Pointeurs, Null-Safety et gestion d'erreurs
+## 7. Pointers, Null-Safety & Error Handling
 
-Les modificateurs de type s'écrivent **en préfixe, collés au type**, et se lisent de gauche à droite.
+Type modifiers are written as **prefixes attached to the type**, read left-to-right.
 
-### Pointeurs non-nuls (`*T`)
+### Non-Null Pointers (`*T`)
 
-Un pointeur `*T` pointe **toujours** vers une valeur valide (jamais `NULL`) :
+A `*T` pointer **always** points to a valid value (never `NULL`):
 
 ```crux
 op void increment(*i32 p) {
@@ -266,55 +266,55 @@ op void increment(*i32 p) {
 
 var i32 x = 10
 var *i32 ptr = &x
-increment(ptr)        // x vaut maintenant 11
+increment(ptr)        // x is now 11
 ```
 
-Sur un pointeur vers un `type`, l'accès aux champs et méthodes se fait directement avec `.` (pas besoin de `->`) : `ptr.hit(10)`.
+On a pointer to a `type`, field and method access uses `.` directly (no `->`): `ptr.hit(10)`.
 
-### Optionnels (`?T` et `?*T`)
+### Optionals (`?T` & `?*T`)
 
-Une valeur potentiellement absente utilise `?T` (ou `?*T` pour un pointeur nullable). Elle vaut soit une valeur de type `T`, soit `none`. On la déballe avec `else` :
+A potentially absent value uses `?T` (or `?*T` for a nullable pointer). It holds either a `T` value or `none`. Unwrap it safely with `else`:
 
 ```crux
-var ?i32 trouve = none
-var i32 valeur = trouve else 42    // 42 si none
+var ?i32 found = none
+var i32 value = found else 42    // 42 if none
 ```
 
-### Gestion d'erreurs sans exceptions (`!T` + `catch`)
+### Exception-Free Error Handling (`!T` + `catch`)
 
-Une fonction susceptible d'échouer retourne `!T`. En cas d'échec, elle renvoie `error("message")` ; l'appelant gère explicitement l'erreur avec `catch` :
+A function that may fail returns `!T`. On failure, it returns `error("message")`; the caller must handle it explicitly with `catch`:
 
 ```crux
-op !f64 diviser(f64 a, f64 b) {
+op !f64 divide(f64 a, f64 b) {
     if (b == 0.0) {
-        return error("division par zéro")
+        return error("division by zero")
     }
     return a / b
 }
 
 op i32 main(List<String> args) {
-    var f64 res = diviser(10.0, 0.0) catch err {
-        print("Erreur : {err}\n")
+    var f64 res = divide(10.0, 0.0) catch err {
+        print("Error: {err}\n")
         return 1
     }
-    print("Résultat = {res}\n")
+    print("Result = {res}\n")
     return 0
 }
 ```
 
-Dans une fonction retournant déjà `!U`, on peut propager l'erreur directement avec `return err`.
+Inside a function that also returns `!U`, you can propagate the error directly with `return err`.
 
 ---
 
-## 8. Programmation orientée objet (`type`, `mixin`, `enum`, `extend`)
+## 8. Object-Oriented Programming (`type`, `mixin`, `enum`, `extend`)
 
-### Classes / Structures (`type`)
+### Classes / Structs (`type`)
 
-* **Visibilité binaire** : privé par défaut (`-` optionnel), public avec `+`.
-* **`self.` obligatoire** dans les méthodes pour accéder aux champs et méthodes de l'instance.
-* **Constructeur** : méthode portant exactement le nom du `type`.
-* **Convention `to_s()`** : si un `type` définit `+op String to_s()`, il s'affiche automatiquement dans `print("{obj}")` et les chaînes interpolées.
-* **Membres de classe (`static`)** : champs ou méthodes attachés au type lui-même (`Player.max_players`, `Player.guest()`).
+* **Binary visibility**: private by default (`-` optional), public with `+`.
+* **Explicit `self.`**: inside instance methods, all field and method accesses must use `self.`.
+* **Constructor**: method with the exact same name as the `type`.
+* **`to_s()` convention**: defining `+op String to_s()` makes a `type` usable directly in `print("{obj}")` and string interpolation.
+* **Class members (`static`)**: fields or methods attached to the type itself (`Point.DIMENSIONS`, `Point.origin()`).
 
 ```crux
 type Point {
@@ -342,17 +342,17 @@ type Point {
 }
 ```
 
-### Introspection compile-time
+### Compile-Time Introspection
 
-Tout `type` (ou instance) dispose de méthodes d'introspection résolues à la compilation :
+Every `type` (or instance) supports zero-cost compile-time introspection:
 * `Point.type_name()` → `"Point"` (`String`)
-* `Point.field_count()` → nombre d'attributs (`u64`)
-* `Point.fields()` → liste des noms de champs (`String`)
-* `Point.methods()` → liste des noms de méthodes (`String`)
+* `Point.field_count()` → number of instance fields (`u64`)
+* `Point.fields()` → field names list (`String`)
+* `Point.methods()` → method names list (`String`)
 
-### Héritage simple (`type B : A`)
+### Single Inheritance (`type B : A`)
 
-Un `type` peut hériter d'un seul parent :
+A `type` may inherit from one parent:
 
 ```crux
 type Entity {
@@ -371,7 +371,7 @@ type Player : Entity {
 
 ### Mixins (`mixin` + `use`)
 
-Les mixins permettent de composer proprement des comportements réutilisables sans héritage multiple :
+Mixins compose reusable fields and methods at compile time with zero runtime overhead:
 
 ```crux
 mixin Damageable {
@@ -397,26 +397,26 @@ type Boss {
 }
 ```
 
-Deux **mixins standards** sont reconnus nativement par le compilateur :
-* `use Equatable` : génère automatiquement la comparaison d'égalité (`==`, `!=`) champ par champ.
-* `use Comparable` : génère la comparaison d'ordre (`<`, `<=`, `>`, `>=`) à partir de `cmp`.
+Two **standard mixins** are built into the compiler:
+* `use Equatable`: enables `==` and `!=` on a `type` implementing `+op bool eq(Self other)`.
+* `use Comparable`: enables `<`, `<=`, `>`, `>=`, `==`, `!=` on a `type` implementing `+op i32 cmp(Self other)`.
 
-### Énumérations (`enum`)
+### Enumerations (`enum`)
 
 ```crux
 enum State { Idle, Running, Dead }
 
 var State s = State.Running
 switch (s) {
-    case State.Idle { print("En attente\n") }
-    case State.Running { print("En cours\n") }
-    case State.Dead { print("Terminé\n") }
+    case State.Idle { print("Idle\n") }
+    case State.Running { print("Running\n") }
+    case State.Dead { print("Dead\n") }
 }
 ```
 
 ### Extensions (`extend`)
 
-Ajoutez des méthodes à n'importe quel `type` existant ou type primitif :
+Add methods to any existing `type` or primitive type:
 
 ```crux
 extend i32 {
@@ -427,74 +427,74 @@ extend i32 {
 
 var i32 n = 42
 if (n.is_even()) {
-    print("{n} est pair\n")
+    print("{n} is even\n")
 }
 ```
 
 ---
 
-## 9. Collections natives
+## 9. Built-in Collections
 
-Toutes les collections sont génériques et disponibles **sans import** :
+All collections are generic and available **without any import**:
 
-| Collection | Rôle | Membres principaux |
+| Collection | Role | Main Members |
 | :--- | :--- | :--- |
-| `List<T>` | Tableau dynamique | `.push(v)`, `.pop() -> ?T`, `.peek() -> ?T`, `.reserve(cap)`, `.clear()`, `.is_empty()`, `.len`, `list[i]` |
-| `Dict<K, V>` | Table de hachage | `.set(k, v)`, `.get(k) -> ?V`, `.has(k) -> bool`, `.remove(k) -> bool`, `.clear()`, `.is_empty()`, `.len` |
-| `Set<T>` | Ensemble unique | `.add(v)`, `.has(v) -> bool`, `.remove(v) -> bool`, `.clear()`, `.is_empty()`, `.len` |
-| `Stack<T>` | Pile LIFO | `.push(v)`, `.pop() -> ?T`, `.peek() -> ?T`, `.clear()`, `.is_empty()`, `.len` |
-| `Queue<T>` | File FIFO | `.push(v)`, `.pop() -> ?T`, `.peek() -> ?T`, `.clear()`, `.is_empty()`, `.len` |
+| `List<T>` | Dynamic array | `.push(v)`, `.pop() -> ?T`, `.peek() -> ?T`, `.reserve(cap)`, `.clear()`, `.is_empty()`, `.len`, `list[i]` |
+| `Dict<K, V>` | Hash table | `.set(k, v)`, `.get(k) -> ?V`, `.has(k) -> bool`, `.remove(k) -> bool`, `.clear()`, `.is_empty()`, `.len` |
+| `Set<T>` | Unique set | `.add(v)`, `.has(v) -> bool`, `.remove(v) -> bool`, `.clear()`, `.is_empty()`, `.len` |
+| `Stack<T>` | LIFO stack | `.push(v)`, `.pop() -> ?T`, `.peek() -> ?T`, `.clear()`, `.is_empty()`, `.len` |
+| `Queue<T>` | FIFO queue | `.push(v)`, `.pop() -> ?T`, `.peek() -> ?T`, `.clear()`, `.is_empty()`, `.len` |
 
-Exemple :
+Example:
 
 ```crux
 var List<i32> nums = List<i32>()
 nums.reserve(100)
 nums.push(10)
 nums.push(20)
-print("Premier = {nums[0]}, taille = {nums.len}\n")
+print("First = {nums[0]}, len = {nums.len}\n")
 
 var Dict<String, i32> scores = Dict<String, i32>()
 scores.set("Alex", 42)
 var i32 s = scores.get("Alex") else 0
-print("Score Alex = {s}\n")
+print("Alex score = {s}\n")
 ```
 
 ---
 
-## 10. Entrées / Sorties (`fs` et `input`)
+## 10. Input / Output (`fs` & `input`)
 
-Disponibles sans import :
+Available without import:
 
-| Fonction | Signature | Description |
+| Function | Signature | Description |
 | :--- | :--- | :--- |
-| `fs.read(path)` | `(String) -> !String` | Lit l'intégralité d'un fichier |
-| `fs.write(path, content)` | `(String, String) -> !void` | Écrit (ou écrase) un fichier |
-| `fs.exists(path)` | `(String) -> bool` | Vérifie l'existence d'un fichier |
-| `input()` | `() -> !String` | Lit une ligne sur l'entrée standard (`stdin`) |
+| `fs.read(path)` | `(String) -> !String` | Reads an entire file |
+| `fs.write(path, content)` | `(String, String) -> !void` | Writes (or overwrites) a file |
+| `fs.exists(path)` | `(String) -> bool` | Checks whether a file exists |
+| `input()` | `() -> !String` | Reads a line from standard input (`stdin`) |
 
 ```crux
-fs.write("notes.txt", "Bonjour Crux\n") catch err {
-    print("Échec écriture : {err}\n")
+fs.write("notes.txt", "Hello Crux\n") catch err {
+    print("Write failed: {err}\n")
     return 1
 }
 
 if (fs.exists("notes.txt")) {
-    var String contenu = fs.read("notes.txt") catch err {
-        print("Échec lecture : {err}\n")
+    var String content = fs.read("notes.txt") catch err {
+        print("Read failed: {err}\n")
         return 1
     }
-    print("{contenu}")
+    print("{content}")
 }
 ```
 
 ---
 
-## 11. Mémoire et arènes (`mem`)
+## 11. Memory & Arenas (`mem`)
 
-Crux n'utilise **pas de Garbage Collector** :
-1. Les primitives et `type` locaux sont alloués sur la **pile (stack)** par défaut.
-2. Pour les allocations dynamiques temporaires (`String`, `List`, etc.), un bloc **`mem { ... }`** crée une **arène mémoire** dédiée. À la sortie du bloc, toute la mémoire allouée dans l'arène est libérée d'un seul coup en **O(1)** (avec un pool interne de chunks pour éviter les appels répétés au système).
+Crux has **no Garbage Collector**:
+1. Primitives and local `type` values live on the **stack** by default.
+2. For temporary dynamic allocations (`String`, `List`, etc.), a **`mem { ... }`** block opens a dedicated **memory arena**. When the block exits, everything allocated inside is freed at once in **O(1)** (backed by an internal chunk pool to avoid repeated OS allocations).
 
 ```crux
 for (i32 step in 0..10000) {
@@ -503,56 +503,56 @@ for (i32 step in 0..10000) {
         for (i32 i in 0..64) {
             tmp.push(i * step)
         }
-        var String resume = "step={step} last={tmp[63]}"
-        // Toute la mémoire de tmp et resume est libérée instantanément ici
+        var String summary = "step={step} last={tmp[63]}"
+        // All memory for tmp and summary is freed instantly here
     }
 }
 ```
 
-> **Bonne pratique :** ne faites pas échapper hors d'un bloc `mem { ... }` une référence ou une collection allouée à l'intérieur de ce bloc.
+> **Best practice:** do not return or store outside a `mem { ... }` block a reference or collection allocated inside it.
 
 ---
 
-## 12. Modules (`import`) et bibliothèque standard (`std/`)
+## 12. Modules (`import`) & Standard Library (`std/`)
 
-### Importer vos propres fichiers
+### Importing Local Files
 
 ```crux
-import utils              // Charge ./utils.crx (relatif au fichier courant)
-import "lib/helpers.crx"  // Chemin relatif explicite
+import utils              // Loads ./utils.crx (relative to current file)
+import "lib/helpers.crx"  // Explicit relative path
 ```
 
-Les imports sont dédupliqués automatiquement (un fichier importé plusieurs fois n'est chargé qu'une seule fois).
+Imports are automatically deduplicated (a file imported multiple times is loaded only once).
 
-### Bibliothèque standard (`import std/<module>`)
+### Standard Library (`import std/<module>`)
 
 #### `std/math`
-Import : `import std/math` — fournit le type `Math` :
-* Constantes : `Math.PI`, `Math.E`
-* Flottants (`f64`) : `Math.abs(x)`, `Math.min(a, b)`, `Math.max(a, b)`, `Math.clamp(x, lo, hi)`, `Math.sqrt(x)`, `Math.pow(base, exp)`, `Math.sin(x)`, `Math.cos(x)`, `Math.floor(x)`, `Math.ceil(x)`
-* Entiers (`i32`) : `Math.abs_i32(x)`, `Math.min_i32(a, b)`, `Math.max_i32(a, b)`, `Math.clamp_i32(x, lo, hi)`
+Import: `import std/math` — provides `Math`:
+* Constants: `Math.PI`, `Math.E`
+* Floating-point (`f64`): `Math.abs(x)`, `Math.min(a, b)`, `Math.max(a, b)`, `Math.clamp(x, lo, hi)`, `Math.sqrt(x)`, `Math.pow(base, exp)`, `Math.sin(x)`, `Math.cos(x)`, `Math.floor(x)`, `Math.ceil(x)`
+* Integer (`i32`): `Math.abs_i32(x)`, `Math.min_i32(a, b)`, `Math.max_i32(a, b)`, `Math.clamp_i32(x, lo, hi)`
 
 #### `std/time`
-Import : `import std/time` :
-* Fonctions : `now_ns() -> i64`, `now_ms() -> i64`, `sleep_ms(i64 ms)`
-* Type `Stopwatch` : `Stopwatch()`, `.reset()`, `.elapsed_ns() -> i64`, `.elapsed_ms() -> i64`
+Import: `import std/time`:
+* Functions: `now_ns() -> i64`, `now_ms() -> i64`, `sleep_ms(i64 ms)`
+* `Stopwatch`: `Stopwatch()`, `.reset()`, `.elapsed_ns() -> i64`, `.elapsed_ms() -> i64`
 
 #### `std/random`
-Import : `import std/random` :
-* Type `Rng` (générateur xorshift64) : `Rng(u64 seed = 0)` (graine horloge si `0`), `.next_u64() -> u64`, `.range(i64 min, i64 max) -> i64` (bornes incluses), `.next_f64() -> f64` (`[0.0, 1.0)`), `.next_bool() -> bool`
+Import: `import std/random`:
+* `Rng` (xorshift64 PRNG): `Rng(u64 seed = 0)` (clock-seeded if `0`), `.next_u64() -> u64`, `.range(i64 min, i64 max) -> i64` (inclusive), `.next_f64() -> f64` (`[0.0, 1.0)`), `.next_bool() -> bool`
 
 #### `std/os`
-Import : `import std/os` — fournit le type `Os` :
-* `Os.env(String name) -> ?String` : lit une variable d'environnement
-* `Os.cwd() -> String` : retourne le répertoire de travail courant
-* `Os.exec(String cmd) -> i32` : exécute une commande shell et retourne son code de sortie
-* `Os.exit(i32 code = 0)` : termine le processus immédiatement
+Import: `import std/os` — provides `Os`:
+* `Os.env(String name) -> ?String`: reads an environment variable
+* `Os.cwd() -> String`: returns the current working directory
+* `Os.exec(String cmd) -> i32`: runs a shell command and returns its exit code
+* `Os.exit(i32 code = 0)`: terminates the process immediately
 
 ---
 
-## 13. Interopérabilité C (`extern "C"`)
+## 13. C Interoperability (`extern "C"`)
 
-Crux permet d'appeler directement des fonctions C sans wrapper complexe. Déclarez leurs signatures dans un bloc `extern "C" { ... }` et passez éventuellement les flags de liaison (`-l...`) à `crux build` / `crux run` :
+Crux calls C functions directly with zero boilerplate. Declare their prototypes in an `extern "C" { ... }` block and pass any required linker flags (`-l...`) to `crux build` / `crux run`:
 
 ```crux
 extern "C" {
@@ -568,18 +568,18 @@ op i32 main(List<String> args) {
 }
 ```
 
-Compilation avec une bibliothèque externe :
+Building with an external C library:
 
 ```bash
-crux run mon_prog.crx -lm
+crux run my_app.crx -lm
 ```
 
-*(Note : `-lm` est déjà lié automatiquement par `crux`, mais toute autre bibliothèque C comme `-lsqlite3` ou `-lSDL2` peut être passée de la même manière.)*
+*(Note: `-lm` is linked automatically by `crux`; any other C library such as `-lsqlite3` or `-lSDL2` can be passed the same way.)*
 
 ---
 
-## 14. Outillage : formateur, LSP et mode `--release`
+## 14. Tooling: Formatter, LSP & `--release` Mode
 
-* **Formateur automatique (`crux fmt fichier.crx`)** : normalise l'indentation et l'espacement du code en place. Intégré à VS Code via *Format Document*.
-* **Serveur LSP (`crux lsp`)** : alimente l'extension VS Code (`editors/vscode/`) avec diagnostics temps réel, complétion, hover, *Go to Definition*, *Outline* et *Signature Help*.
-* **Mode `--release`** : active `-O3 -march=native -flto -DNDEBUG` côté C ainsi que les optimisations du codegen (constant folding, interpolation `String` en un seul buffer, `static inline` sur les petites fonctions).
+* **Automatic formatter (`crux fmt file.crx`)**: normalizes indentation and spacing in place. Integrated into VS Code via *Format Document*.
+* **Language Server (`crux lsp`)**: powers the VS Code extension (`editors/vscode/`) with live diagnostics (errors & warnings), autocompletion, hover docs, *Go to Definition*, *Outline*, and *Signature Help*.
+* **`--release` mode**: enables `-O3 -march=native -flto -DNDEBUG` in the C backend along with codegen optimizations (constant folding, single-buffer string interpolation, `static inline` for small functions).
