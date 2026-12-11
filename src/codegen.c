@@ -628,24 +628,42 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    unsigned char data[];\n", out);
     fputs("} CrxArenaChunk;\n\n", out);
 
-    fputs("typedef struct {\n", out);
-    fputs("    CrxArenaChunk *head;\n", out);
-    fputs("} CrxArena;\n\n", out);
+    fputs("typedef struct CrxArena CrxArena;\n", out);
+    fputs("typedef struct CrxHeapBuf {\n", out);
+    fputs("    CrxArena *owner;\n", out);
+    fputs("    struct CrxHeapBuf *prev;\n", out);
+    fputs("    struct CrxHeapBuf *next;\n", out);
+    fputs("    _Alignas(max_align_t) unsigned char data[];\n", out);
+    fputs("} CrxHeapBuf;\n\n", out);
 
-    fputs("static CrxArena _crx_global_arena = { NULL };\n", out);
-    fputs("static CrxArena *_crx_active_arena = &_crx_global_arena;\n\n", out);
+    fputs("struct CrxArena {\n", out);
+    fputs("    CrxArenaChunk *head;\n", out);
+    fputs("    CrxHeapBuf *bufs;\n", out);
+    fputs("};\n\n", out);
+
+    fputs("static CrxArena _crx_global_arena = { NULL, NULL };\n", out);
+    fputs("static CrxArena *_crx_active_arena = &_crx_global_arena;\n", out);
+    fputs("static CrxArenaChunk *_crx_chunk_pool = NULL;\n", out);
+    fputs("static size_t _crx_chunk_pool_count = 0;\n\n", out);
 
     fputs("static inline void *crx_arena_alloc(CrxArena *arena, size_t size) {\n", out);
     fputs("    size_t aligned = (size + 7u) & ~(size_t)7u;\n", out);
     fputs("    if (aligned == 0) aligned = 8;\n", out);
     fputs("    CrxArenaChunk *chunk = arena->head;\n", out);
     fputs("    if (CRX_UNLIKELY(chunk == NULL || chunk->used + aligned > chunk->capacity)) {\n", out);
-    fputs("        size_t cap = (aligned > 65536u) ? aligned : 65536u;\n", out);
-    fputs("        chunk = (CrxArenaChunk *)malloc(sizeof(CrxArenaChunk) + cap);\n", out);
-    fputs("        if (CRX_UNLIKELY(chunk == NULL)) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("        if (aligned <= 65536u && _crx_chunk_pool != NULL) {\n", out);
+    fputs("            chunk = _crx_chunk_pool;\n", out);
+    fputs("            _crx_chunk_pool = chunk->next;\n", out);
+    fputs("            _crx_chunk_pool_count--;\n", out);
+    fputs("            chunk->used = 0;\n", out);
+    fputs("        } else {\n", out);
+    fputs("            size_t cap = (aligned > 65536u) ? aligned : 65536u;\n", out);
+    fputs("            chunk = (CrxArenaChunk *)malloc(sizeof(CrxArenaChunk) + cap);\n", out);
+    fputs("            if (CRX_UNLIKELY(chunk == NULL)) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("            chunk->capacity = cap;\n", out);
+    fputs("            chunk->used = 0;\n", out);
+    fputs("        }\n", out);
     fputs("        chunk->next = arena->head;\n", out);
-    fputs("        chunk->capacity = cap;\n", out);
-    fputs("        chunk->used = 0;\n", out);
     fputs("        arena->head = chunk;\n", out);
     fputs("    }\n", out);
     fputs("    void *ptr = chunk->data + chunk->used;\n", out);
@@ -653,14 +671,74 @@ static void emit_runtime_helpers(FILE *out) {
     fputs("    return ptr;\n", out);
     fputs("}\n\n", out);
 
+    fputs("static inline void *crx_arena_realloc(CrxArena *arena, void *old_ptr, size_t new_size) {\n", out);
+    fputs("    if (old_ptr == NULL) {\n", out);
+    fputs("        CrxHeapBuf *b = (CrxHeapBuf *)malloc(sizeof(CrxHeapBuf) + new_size);\n", out);
+    fputs("        if (CRX_UNLIKELY(b == NULL)) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("        b->owner = arena;\n", out);
+    fputs("        b->prev = NULL;\n", out);
+    fputs("        b->next = arena->bufs;\n", out);
+    fputs("        if (arena->bufs != NULL) arena->bufs->prev = b;\n", out);
+    fputs("        arena->bufs = b;\n", out);
+    fputs("        return b->data;\n", out);
+    fputs("    }\n", out);
+    fputs("    CrxHeapBuf *old_b = (CrxHeapBuf *)((unsigned char *)old_ptr - offsetof(CrxHeapBuf, data));\n", out);
+    fputs("    CrxArena *owner = old_b->owner;\n", out);
+    fputs("    if (old_b->prev != NULL) old_b->prev->next = old_b->next;\n", out);
+    fputs("    else owner->bufs = old_b->next;\n", out);
+    fputs("    if (old_b->next != NULL) old_b->next->prev = old_b->prev;\n", out);
+    fputs("    CrxHeapBuf *nb = (CrxHeapBuf *)realloc(old_b, sizeof(CrxHeapBuf) + new_size);\n", out);
+    fputs("    if (CRX_UNLIKELY(nb == NULL)) { fprintf(stderr, \"crux: out of memory\\n\"); exit(1); }\n", out);
+    fputs("    nb->owner = owner;\n", out);
+    fputs("    nb->prev = NULL;\n", out);
+    fputs("    nb->next = owner->bufs;\n", out);
+    fputs("    if (owner->bufs != NULL) owner->bufs->prev = nb;\n", out);
+    fputs("    owner->bufs = nb;\n", out);
+    fputs("    return nb->data;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline void crx_arena_free_buf(void *ptr) {\n", out);
+    fputs("    if (ptr == NULL) return;\n", out);
+    fputs("    CrxHeapBuf *b = (CrxHeapBuf *)((unsigned char *)ptr - offsetof(CrxHeapBuf, data));\n", out);
+    fputs("    CrxArena *owner = b->owner;\n", out);
+    fputs("    if (b->prev != NULL) b->prev->next = b->next;\n", out);
+    fputs("    else owner->bufs = b->next;\n", out);
+    fputs("    if (b->next != NULL) b->next->prev = b->prev;\n", out);
+    fputs("    free(b);\n", out);
+    fputs("}\n\n", out);
+
     fputs("static inline void crx_arena_free(CrxArena *arena) {\n", out);
     fputs("    CrxArenaChunk *chunk = arena->head;\n", out);
+    fputs("    while (chunk != NULL) {\n", out);
+    fputs("        CrxArenaChunk *next = chunk->next;\n", out);
+    fputs("        if (chunk->capacity == 65536u && _crx_chunk_pool_count < 8u) {\n", out);
+    fputs("            chunk->next = _crx_chunk_pool;\n", out);
+    fputs("            _crx_chunk_pool = chunk;\n", out);
+    fputs("            _crx_chunk_pool_count++;\n", out);
+    fputs("        } else {\n", out);
+    fputs("            free(chunk);\n", out);
+    fputs("        }\n", out);
+    fputs("        chunk = next;\n", out);
+    fputs("    }\n", out);
+    fputs("    arena->head = NULL;\n", out);
+    fputs("    CrxHeapBuf *b = arena->bufs;\n", out);
+    fputs("    while (b != NULL) {\n", out);
+    fputs("        CrxHeapBuf *next = b->next;\n", out);
+    fputs("        free(b);\n", out);
+    fputs("        b = next;\n", out);
+    fputs("    }\n", out);
+    fputs("    arena->bufs = NULL;\n", out);
+    fputs("}\n\n", out);
+
+    fputs("static inline void crx_arena_pool_drain(void) {\n", out);
+    fputs("    CrxArenaChunk *chunk = _crx_chunk_pool;\n", out);
     fputs("    while (chunk != NULL) {\n", out);
     fputs("        CrxArenaChunk *next = chunk->next;\n", out);
     fputs("        free(chunk);\n", out);
     fputs("        chunk = next;\n", out);
     fputs("    }\n", out);
-    fputs("    arena->head = NULL;\n", out);
+    fputs("    _crx_chunk_pool = NULL;\n", out);
+    fputs("    _crx_chunk_pool_count = 0;\n", out);
     fputs("}\n\n", out);
 
     fputs("typedef struct {\n", out);
@@ -2123,7 +2201,7 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
             cg_push_scope(cg);
 
             emit_indent(cg);
-            fprintf(cg->out, "CrxArena _crx_mem_%d = { NULL };\n", mem_id);
+            fprintf(cg->out, "CrxArena _crx_mem_%d = { NULL, NULL };\n", mem_id);
             emit_indent(cg);
             fprintf(cg->out, "CrxArena *_crx_prev_%d = _crx_active_arena;\n", mem_id);
             emit_indent(cg);
@@ -2359,6 +2437,8 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
                     if (cg->in_main) {
                         emit_indent(cg);
                         fputs("crx_arena_free(&_crx_global_arena);\n", cg->out);
+                        emit_indent(cg);
+                        fputs("crx_arena_pool_drain();\n", cg->out);
                     }
                     emit_indent(cg);
                     fprintf(cg->out, "return _crx_ret_%d;\n", ret_id);
@@ -2373,6 +2453,8 @@ static void emit_stmt(Codegen *cg, const Stmt *stmt) {
                     if (cg->in_main) {
                         emit_indent(cg);
                         fputs("crx_arena_free(&_crx_global_arena);\n", cg->out);
+                        emit_indent(cg);
+                        fputs("crx_arena_pool_drain();\n", cg->out);
                     }
                     emit_indent(cg);
                     if (cg->in_ctor) {
@@ -2675,13 +2757,12 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             "static inline void crx_list_%s_push(CrxList_%s *l, %s v) {\n"
             "    if (CRX_UNLIKELY(l->len == l->cap)) {\n"
             "        uint64_t ncap = (l->cap == 0) ? 8 : l->cap * 2;\n"
-            "        %s *nd = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
-            "        if (l->len > 0) memcpy(nd, l->data, (size_t)l->len * sizeof(%s));\n"
-            "        l->data = nd; l->cap = ncap;\n"
+            "        l->data = (%s *)crx_arena_realloc(_crx_active_arena, l->data, (size_t)ncap * sizeof(%s));\n"
+            "        l->cap = ncap;\n"
             "    }\n"
             "    l->data[l->len++] = v;\n"
             "}\n",
-            suf, suf, c_type, c_type, c_type, c_type, c_type);
+            suf, suf, c_type, c_type, c_type);
     fprintf(out,
             "static inline CrxOpt_%s crx_list_%s_pop(CrxList_%s *l) {\n"
             "    if (l->len == 0) { CrxOpt_%s r = {0}; return r; }\n"
@@ -2711,15 +2792,14 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             suf, suf, suf);
     fprintf(out,
             "static inline void crx_stack_%s_push(CrxStack_%s *s, %s v) {\n"
-            "    if (s->len == s->cap) {\n"
+            "    if (CRX_UNLIKELY(s->len == s->cap)) {\n"
             "        uint64_t ncap = (s->cap == 0) ? 8 : s->cap * 2;\n"
-            "        %s *nd = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
-            "        if (s->len > 0) memcpy(nd, s->data, (size_t)s->len * sizeof(%s));\n"
-            "        s->data = nd; s->cap = ncap;\n"
+            "        s->data = (%s *)crx_arena_realloc(_crx_active_arena, s->data, (size_t)ncap * sizeof(%s));\n"
+            "        s->cap = ncap;\n"
             "    }\n"
             "    s->data[s->len++] = v;\n"
             "}\n",
-            suf, suf, c_type, c_type, c_type, c_type, c_type);
+            suf, suf, c_type, c_type, c_type);
     fprintf(out,
             "static inline CrxOpt_%s crx_stack_%s_pop(CrxStack_%s *s) {\n"
             "    if (s->len == 0) { CrxOpt_%s r = {0}; return r; }\n"
@@ -2743,8 +2823,9 @@ static void emit_one_collection_set(FILE *out, const char *suf, const char *c_ty
             "static inline void crx_queue_%s_push(CrxQueue_%s *q, %s v) {\n"
             "    if (CRX_UNLIKELY(q->len == q->cap)) {\n"
             "        uint64_t ncap = (q->cap == 0) ? 8 : q->cap * 2;\n"
-            "        %s *nd = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
+            "        %s *nd = (%s *)crx_arena_realloc(_crx_active_arena, NULL, (size_t)ncap * sizeof(%s));\n"
             "        for (uint64_t i = 0; i < q->len; i++) nd[i] = q->data[(q->head + i) & (q->cap - 1)];\n"
+            "        crx_arena_free_buf(q->data);\n"
             "        q->data = nd; q->head = 0; q->cap = ncap;\n"
             "    }\n"
             "    q->data[(q->head + q->len) & (q->cap - 1)] = v;\n"
@@ -3017,10 +3098,10 @@ static void emit_one_dict(FILE *out, const HashColSpec *sp) {
             "static inline void crx_dict_%s_set(CrxDict_%s *d, %s k, %s v) {\n"
             "    if (CRX_UNLIKELY(d->cap == 0 || (d->len + 1) * 10 >= d->cap * 7)) {\n"
             "        uint64_t ncap = (d->cap == 0) ? 16 : d->cap * 2;\n"
-            "        uint8_t *ns = (uint8_t *)crx_arena_alloc(_crx_active_arena, (size_t)ncap);\n"
+            "        uint8_t *ns = (uint8_t *)crx_arena_realloc(_crx_active_arena, NULL, (size_t)ncap);\n"
             "        memset(ns, 0, (size_t)ncap);\n"
-            "        %s *nk = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
-            "        %s *nv = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
+            "        %s *nk = (%s *)crx_arena_realloc(_crx_active_arena, NULL, (size_t)ncap * sizeof(%s));\n"
+            "        %s *nv = (%s *)crx_arena_realloc(_crx_active_arena, NULL, (size_t)ncap * sizeof(%s));\n"
             "        for (uint64_t i = 0; i < d->cap; i++) {\n"
             "            if (d->states[i] == 1) {\n"
             "                %s ok = d->keys[i];\n"
@@ -3030,6 +3111,7 @@ static void emit_one_dict(FILE *out, const HashColSpec *sp) {
             "                ns[slot] = 1; nk[slot] = ok; nv[slot] = d->vals[i];\n"
             "            }\n"
             "        }\n"
+            "        crx_arena_free_buf(d->states); crx_arena_free_buf(d->keys); crx_arena_free_buf(d->vals);\n"
             "        d->states = ns; d->keys = nk; d->vals = nv; d->cap = ncap;\n"
             "    }\n"
             "    uint64_t idx = (%s) & (d->cap - 1);\n"
@@ -3095,11 +3177,11 @@ static void emit_one_set(FILE *out, const HashColSpec *sp) {
             id, id, id);
     fprintf(out,
             "static inline bool crx_set_%s_add(CrxSet_%s *s, %s k) {\n"
-            "    if (s->cap == 0 || (s->len + 1) * 10 >= s->cap * 7) {\n"
+            "    if (CRX_UNLIKELY(s->cap == 0 || (s->len + 1) * 10 >= s->cap * 7)) {\n"
             "        uint64_t ncap = (s->cap == 0) ? 16 : s->cap * 2;\n"
-            "        uint8_t *ns = (uint8_t *)crx_arena_alloc(_crx_active_arena, (size_t)ncap);\n"
+            "        uint8_t *ns = (uint8_t *)crx_arena_realloc(_crx_active_arena, NULL, (size_t)ncap);\n"
             "        memset(ns, 0, (size_t)ncap);\n"
-            "        %s *nk = (%s *)crx_arena_alloc(_crx_active_arena, (size_t)ncap * sizeof(%s));\n"
+            "        %s *nk = (%s *)crx_arena_realloc(_crx_active_arena, NULL, (size_t)ncap * sizeof(%s));\n"
             "        for (uint64_t i = 0; i < s->cap; i++) {\n"
             "            if (s->states[i] == 1) {\n"
             "                %s ok = s->keys[i];\n"
@@ -3109,6 +3191,7 @@ static void emit_one_set(FILE *out, const HashColSpec *sp) {
             "                ns[slot] = 1; nk[slot] = ok;\n"
             "            }\n"
             "        }\n"
+            "        crx_arena_free_buf(s->states); crx_arena_free_buf(s->keys);\n"
             "        s->states = ns; s->keys = nk; s->cap = ncap;\n"
             "    }\n"
             "    uint64_t idx = (%s) & (s->cap - 1);\n"

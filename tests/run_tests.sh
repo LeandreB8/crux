@@ -1662,4 +1662,44 @@ if [[ "$run_opt" != "a=84,b=true,sq=25" ]]; then
 fi
 echo "PASS: optimisations Codegen C (constant folding, crx_str_join, print 0-alloc, static inline)"
 
+# 72. Phase 7.3 : Pool d'arènes + realloc collections + audit zéro fuite AddressSanitizer / UBSan
+cat > "$tmp_file" << 'EOF'
+op i32 main(List<String> args) {
+    var u64 total_len = 0
+    for (i32 i in 0..1000) {
+        mem {
+            var String s = "iter-{i}-crux-arena-pool"
+            var List<String> parts = s.split("-")
+            total_len += parts.len
+        }
+    }
+    mem {
+        var List<i32> xs = List<i32>()
+        var Stack<i32> st = Stack<i32>()
+        var Queue<i32> q = Queue<i32>()
+        var Dict<String, i32> d = Dict<String, i32>()
+        var Set<i32> set = Set<i32>()
+        for (i32 i in 0..5000) {
+            xs.push(i)
+            st.push(i)
+            q.push(i)
+            set.add(i)
+            if (i < 500) {
+                var String k = "k{i}"
+                d.set(k, i * 2)
+            }
+        }
+        var i32 v = d.get("k42") else -1
+        print("{total_len}|{xs.len}|{st.len}|{q.len}|{set.len}|{v}\n")
+    }
+    return 0
+}
+EOF
+run_asan=$(./crux run "$tmp_file" -fsanitize=address,undefined)
+if [[ "$run_asan" != "5000|5000|5000|5000|5000|84" ]]; then
+    echo "FAIL: audit ASan/UBSan attendu '5000|5000|5000|5000|5000|84', obtenu '$run_asan'"
+    exit 1
+fi
+echo "PASS: pool d'arènes + collections realloc + audit zéro fuite (ASan/UBSan)"
+
 echo "=== Tous les tests sont passés ==="
